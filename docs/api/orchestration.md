@@ -267,6 +267,8 @@ class Goal:
 | `monitor` | `bool` | `True` |
 | `seed` | `int` | `0` |
 | `description` | `str` | `''` |
+| `domain` | `str \| None` | `None` |
+| `max_rule_violations` | `float \| None` | `None` |
 
 #### `Goal.from_dict()` *(classmethod)*
 

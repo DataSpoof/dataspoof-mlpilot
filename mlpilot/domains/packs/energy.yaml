@@ -1,0 +1,77 @@
+name: energy
+title: Energy and Utilities
+version: "1.0"
+group: Other industries
+description: Electricity, gas and water utilities and renewables - meters, consumption, load, generation, outages and billing.
+aliases: [utilities, power, electricity, grid, renewables, solar, wind, water_utility, smart_meter]
+
+concepts:
+  meter_id: {key: true, type: "id", synonyms: [meter, customer_id, account_id, connection_id, premise_id]}
+  timestamp: {key: true, type: "date", synonyms: [datetime, time, reading_time, interval_start, date]}
+  consumption_kwh: {key: true, type: "numeric", synonyms: [consumption, kwh, energy, usage, load_kwh, demand_kwh, units]}
+  demand_kw: {type: "numeric", synonyms: [load, load_kw, peak_demand, power_kw]}
+  generation_kwh: {type: "numeric", synonyms: [generation, output_kwh, production_kwh, ac_power]}
+  capacity_kw: {type: "numeric", synonyms: [installed_capacity, rated_power, nameplate]}
+  temperature: {type: "numeric", synonyms: [temp, air_temperature, ambient_temperature]}
+  irradiance: {type: "numeric", synonyms: [ghi, solar_irradiance, irradiation]}
+  wind_speed: {type: "numeric", synonyms: [windspeed, wind]}
+  tariff: {type: "numeric", synonyms: [price, rate, price_per_kwh]}
+  bill_amount: {type: "numeric", synonyms: [bill, charges, amount]}
+  outage_minutes: {type: "numeric", synonyms: [interruption_minutes, outage_duration]}
+  customers_affected: {type: "numeric", synonyms: [customers_interrupted, affected]}
+  feeder_id: {type: "id", synonyms: [feeder, substation, transformer_id, asset_id]}
+
+kpis:
+  - {name: "total_consumption", title: "Total consumption (kWh)", formula: "sum(consumption_kwh)", unit: "kWh"}
+  - {name: "peak_demand", title: "Peak demand (kW)", formula: "max(demand_kw)", unit: "kW"}
+  - {name: "load_factor", title: "Load factor", formula: "mean(demand_kw) / max(demand_kw)", unit: "ratio", direction: "higher_is_better"}
+  - {name: "capacity_factor", title: "Capacity factor", formula: "mean(generation_kwh) / mean(capacity_kw)", unit: "ratio", direction: "higher_is_better"}
+  - {name: "saidi", title: "SAIDI proxy (outage minutes per customer)", formula: "sum(outage_minutes * customers_affected) / sum(customers_affected)", unit: "minutes", direction: "lower_is_better"}
+  - {name: "average_bill", title: "Average bill", formula: "mean(bill_amount)", unit: "currency"}
+  - {name: "meters", title: "Meters", formula: "n_unique(meter_id)", unit: "count"}
+
+rules:
+  - {name: "consumption_not_negative", check: "consumption_kwh >= 0", severity: "high", message: "Negative consumption (meter rollover or export recorded as import)"}
+  - {name: "generation_within_capacity", check: "generation_kwh <= capacity_kw * 1.1", severity: "medium"}
+  - {name: "temperature_plausible", check: "temperature > -60 and temperature < 60", severity: "low"}
+
+recipes:
+  - {name: "meter_rolling", kind: "rolling", params: {entity: meter_id, date: timestamp, value: consumption_kwh, windows: [24, 168]}, description: "Past day / week consumption (hourly data)"}
+  - {name: "reading_time", kind: "date_parts", params: {date: timestamp}}
+  - {name: "meter_profile", kind: "entity_aggregates", params: {entity: meter_id, value: consumption_kwh, aggs: [mean, std, max]}}
+  - {name: "specific_yield", kind: "ratio", params: {numerator: generation_kwh, denominator: capacity_kw}}
+
+use_cases:
+  - {name: "load_forecasting", title: "Load / demand forecasting", task: "forecasting", target: "consumption_kwh", requires: [timestamp], models: [Forecaster, gradient boosting with weather and calendar], metrics: [mape, rmse]}
+  - {name: "renewable_forecasting", title: "Solar / wind generation forecasting", task: "forecasting", target: "generation_kwh", requires: [timestamp], models: [gradient boosting on weather forecasts], metrics: [nmae, rmse]}
+  - {name: "theft_detection", title: "Energy theft / non-technical loss", task: "anomaly", requires: [meter_id, consumption_kwh], models: [isolation forest, consumption-pattern classifiers], metrics: [precision_at_k, recovered kWh]}
+  - {name: "equipment_failure", title: "Transformer / asset failure prediction", task: "binary", requires: [feeder_id], models: [gradient boosting, survival], metrics: [recall]}
+  - {name: "customer_segmentation", title: "Load-profile segmentation", task: "clustering", requires: [meter_id, consumption_kwh], models: [k-means on daily profiles], metrics: [silhouette]}
+
+charts:
+  - {name: "load_curve", chart: "line", x: "timestamp", y: "consumption_kwh", agg: "sum", title: "Load curve"}
+  - {name: "load_vs_temperature", chart: "scatter", x: "temperature", y: "consumption_kwh", title: "Load vs temperature"}
+
+decisions:
+  - {when: "forecast peak load approaches capacity", action: "schedule demand response or dispatch peaking generation"}
+  - {when: "a meter's consumption drops sharply versus peers with the same profile, action: inspect for tampering"}
+
+glossary:
+  - {term: "kWh", full_form: "Kilowatt-hour", section: "data_fields", definition: "Unit of energy (1 kW for 1 hour)."}
+  - {term: "Load factor", section: "kpis", definition: "Average load over peak load.", kpis: [load_factor]}
+  - {term: "Capacity factor", section: "kpis", definition: "Actual generation over maximum possible.", kpis: [capacity_factor]}
+  - {term: "SAIDI", full_form: "System average interruption duration index", section: "kpis", definition: "Average outage minutes per customer."}
+  - {term: "SAIFI", full_form: "System average interruption frequency index", section: "kpis", definition: "Average interruptions per customer."}
+  - {term: "AMI", full_form: "Advanced metering infrastructure", section: "data_engineering", definition: "Smart meters with two-way communication and interval data."}
+  - {term: "Demand response", section: "decisions", definition: "Paying customers to reduce load at peak times."}
+  - {term: "Non-technical loss", section: "risk_compliance", definition: "Energy lost to theft, meter errors and billing gaps."}
+  - {term: "Base load", section: "fundamentals", definition: "Minimum continuous demand."}
+  - {term: "Peak load", section: "fundamentals", definition: "Highest demand in a period."}
+  - {term: "Time-of-use tariff", section: "financial", definition: "Prices varying by time of day."}
+  - {term: "LCOE", full_form: "Levelised cost of energy", section: "financial", definition: "Lifetime cost per unit of energy generated."}
+  - {term: "Curtailment", section: "processes", definition: "Reducing renewable output because the grid can't absorb it."}
+  - {term: "HDD / CDD", full_form: "Heating / cooling degree days", section: "feature_engineering", definition: "Temperature features driving heating and cooling demand."}
+  - {term: "Irradiance", section: "data_fields", definition: "Solar power per area (W/m²).", columns: [ghi]}
+  - {term: "Economic dispatch", section: "forecasting_optimization", definition: "Choosing generation to meet load at least cost."}
+  - {term: "Unit commitment", section: "forecasting_optimization", definition: "Deciding which plants run in each period."}
+  - {term: "Grid frequency", section: "advanced", definition: "50 / 60 Hz balance indicator of supply and demand."}

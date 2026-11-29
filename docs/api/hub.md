@@ -8,6 +8,7 @@ Generated from the source docstrings. For a task-oriented introduction, read the
 - [`mlpilot.hub.app`](#mlpilothubapp): `WorkspaceIn`, `OrgIn`, `QuotaIn`, `OrgUserIn`, `MemberIn`, `TokenIn`, `ServiceAccountIn`, `RunIn`, `RunUpdate`, `TransitionIn`, `DecisionIn`, `MonitorIn`, `create_app`, `bootstrap_admin`
 - [`mlpilot.hub.client`](#mlpilothubclient): `HubError`, `HubClient`
 - [`mlpilot.hub.db`](#mlpilothubdb): `utcnow`, `new_id`, `Base`, `Organization`, `Usage`, `Workspace`, `User`, `Membership`, `ApiToken`, `Run`, `ModelVersion`, `PromotionRequest`, `MonitorResult`, `AuditEntry` …
+- [`mlpilot.hub.platform`](#mlpilothubplatform): `ProjectIn`, `ProjectUpdate`, `StudioIn`, `StudioSave`, `WorkflowIn`, `PlanIn`, `AutopilotIn`, `ApproveStepIn`, `DeploymentIn`, `PolicyIn`, `RiskIn`, `add_platform_routes`
 - [`mlpilot.hub.policy`](#mlpilothubpolicy): `PolicyUnavailable`, `OPAPolicy`
 - [`mlpilot.hub.security`](#mlpilothubsecurity): `AuthError`, `hash_token`, `create_token`, `user_from_api_token`, `OIDCVerifier`, `user_from_claims`, `role_in`, `require_role`, `audit`, `verify_audit_chain`
 - [`mlpilot.hub.storage`](#mlpilothubstorage): `tar_directory`, `untar_to`, `sha256`, `ArtifactStore`
@@ -362,6 +363,36 @@ class MonitorResult(Base):
 class AuditEntry(Base):
 ```
 
+### class `Project`
+
+```python
+class Project(Base):
+```
+
+### class `Dataset`
+
+```python
+class Dataset(Base):
+```
+
+### class `Workflow`
+
+```python
+class Workflow(Base):
+```
+
+### class `AutopilotRun`
+
+```python
+class AutopilotRun(Base):
+```
+
+### class `Deployment`
+
+```python
+class Deployment(Base):
+```
+
 ### `make_engine()`
 
 ```python
@@ -376,6 +407,98 @@ def init_db(url: str)
 
 Create tables (idempotent), add columns introduced since the database was created, and
 return a session factory.
+
+---
+
+## `mlpilot.hub.platform`
+
+<sub>Source: [`mlpilot/hub/platform.py`](https://github.com/DataSpoof/dataspoof-mlpilot/blob/main/mlpilot/hub/platform.py)</sub>
+
+Command Center API (2.4): projects, datasets, Data Studio, workflows, AutoPilot, experiments,
+deployments, monitoring summaries, governance and platform settings.
+
+These routes extend the Hub (`mlpilot.hub.app`) and reuse its authentication, roles,
+OPA policy, quotas, usage metering and tamper-evident audit trail. Every write is audited.
+
+AutoPilot runs execute the orchestration engine (`mlpilot.orchestration`) in a background
+thread of the Hub process, in `AC_HUB_RUNS` (default `./hub-runs`); for heavy workloads run
+the Hub with several workers or point AutoPilot at a dedicated worker host. Deployments here are
+the control-plane record (which version serves where, with which strategy and traffic share);
+serving itself runs through `mlpilot serve` / `mlpilot docker` / SageMaker.
+
+### class `ProjectIn`
+
+```python
+class ProjectIn(BaseModel):
+```
+
+### class `ProjectUpdate`
+
+```python
+class ProjectUpdate(BaseModel):
+```
+
+### class `StudioIn`
+
+```python
+class StudioIn(BaseModel):
+```
+
+### class `StudioSave`
+
+```python
+class StudioSave(BaseModel):
+```
+
+### class `WorkflowIn`
+
+```python
+class WorkflowIn(BaseModel):
+```
+
+### class `PlanIn`
+
+```python
+class PlanIn(BaseModel):
+```
+
+### class `AutopilotIn`
+
+```python
+class AutopilotIn(BaseModel):
+```
+
+### class `ApproveStepIn`
+
+```python
+class ApproveStepIn(BaseModel):
+```
+
+### class `DeploymentIn`
+
+```python
+class DeploymentIn(BaseModel):
+```
+
+### class `PolicyIn`
+
+```python
+class PolicyIn(BaseModel):
+```
+
+### class `RiskIn`
+
+```python
+class RiskIn(BaseModel):
+```
+
+### `add_platform_routes()`
+
+```python
+def add_platform_routes(app, deps: SimpleNamespace)
+```
+
+Register the Command Center routes on the Hub `app` (called by `create_app`).
 
 ---
 

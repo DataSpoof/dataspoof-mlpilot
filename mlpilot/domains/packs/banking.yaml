@@ -1,0 +1,161 @@
+name: banking
+title: Banking and Financial Services
+version: "1.0"
+group: Commerce and business
+description: Retail and commercial banking, lending, cards and payments - accounts, transactions, loans, repayments and credit risk.
+aliases: [bank, finance, financial_services, lending, credit, loans, fintech, payments, cards, nbfc]
+
+concepts:
+  customer_id: {key: true, type: "id", synonyms: [client_id, cust_id, customer_no, borrower_id, member_id, cif, party_id]}
+  account_id: {key: true, type: "id", synonyms: [account, account_no, account_number, acct_id, iban, card_id, card_number]}
+  loan_id: {type: "id", synonyms: [loan, loan_no, application_id, facility_id, contract_id]}
+  transaction_id: {type: "id", synonyms: [txn_id, trans_id, transaction_ref, payment_id]}
+  transaction_amount: {key: true, type: "numeric", synonyms: [amount, txn_amount, transaction_value, payment_amount, debit, credit_amount]}
+  transaction_date: {type: "date", synonyms: [txn_date, trans_date, posting_date, value_date, timestamp, transaction_time]}
+  balance: {type: "numeric", synonyms: [account_balance, current_balance, outstanding, outstanding_balance, closing_balance, principal_outstanding]}
+  loan_amount: {key: true, type: "numeric", synonyms: [principal, loan_amnt, sanctioned_amount, disbursed_amount, credit_amount, funded_amount]}
+  interest_rate: {type: "numeric", synonyms: [int_rate, rate, apr, roi, coupon_rate]}
+  term_months: {type: "numeric", synonyms: [term, tenure, loan_term, tenor, duration_months]}
+  income: {type: "numeric", synonyms: [annual_income, annual_inc, monthly_income, salary, applicant_income]}
+  credit_score: {key: true, type: "numeric", synonyms: [fico, fico_score, cibil, cibil_score, bureau_score, score]}
+  credit_limit: {type: "numeric", synonyms: [limit, credit_line, sanctioned_limit, card_limit]}
+  debt: {type: "numeric", synonyms: [total_debt, monthly_debt, debt_payments, emi_total, obligations]}
+  days_past_due: {type: "numeric", synonyms: [dpd, days_overdue, delinquency_days, past_due_days]}
+  default_flag: {key: true, type: "bool", synonyms: [default, defaulted, is_default, loan_status, bad_flag, charged_off, delinquent, target]}
+  fraud_flag: {type: "bool", synonyms: [is_fraud, fraud, fraudulent, isfraud, class]}
+  merchant_category: {type: "category", synonyms: [mcc, merchant_type, category, merchant]}
+  channel: {type: "category", synonyms: [payment_channel, transaction_type, txn_type, mode]}
+  open_date: {type: "date", synonyms: [account_open_date, issue_date, issue_d, disbursal_date, start_date]}
+  employment_years: {type: "numeric", synonyms: [emp_length, employment_length, years_employed, job_tenure]}
+  collateral_value: {type: "numeric", synonyms: [property_value, security_value, asset_value]}
+
+entities:
+  - {name: "customer", key: "customer_id", description: "Person or business with a relationship with the bank (KYC-verified)"}
+  - {name: "account", key: "account_id", description: "Deposit, card or loan account owned by a customer"}
+  - {name: "transaction", key: "transaction_id", description: "Money movement on an account"}
+  - {name: "loan", key: "loan_id", description: "Credit facility with principal, rate, term and repayment schedule"}
+  - {name: "application", description: "A credit request evaluated by underwriting"}
+processes:
+  - {name: "onboarding", steps: [application, KYC / AML screening, account opening, first funding]}
+  - {name: "credit_lifecycle", steps: [application, scoring, underwriting decision, disbursal, repayment, delinquency, collections, recovery / write-off]}
+  - {name: "payment_flow", steps: [initiation, authorisation, clearing, settlement, reconciliation]}
+
+kpis:
+  - {name: "total_loan_book", title: "Loan book (principal)", formula: "sum(loan_amount)", unit: "currency"}
+  - {name: "default_rate", title: "Default rate", formula: "share(default_flag)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "delinquency_30_plus", title: "30+ DPD rate", formula: "share(days_past_due >= 30)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "delinquency_90_plus", title: "90+ DPD (NPA proxy) rate", formula: "share(days_past_due >= 90)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "average_interest_rate", title: "Average interest rate", formula: "mean(interest_rate)", unit: "rate"}
+  - {name: "weighted_average_rate", title: "Balance-weighted interest rate", formula: "sum(interest_rate * loan_amount) / sum(loan_amount)", unit: "rate"}
+  - {name: "average_credit_score", title: "Average credit score", formula: "mean(credit_score)", unit: "score"}
+  - {name: "average_dti", title: "Average debt-to-income", formula: "mean(debt / income)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "credit_utilization", title: "Credit utilisation", formula: "sum(balance) / sum(credit_limit)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "fraud_rate", title: "Fraud rate (transactions)", formula: "share(fraud_flag)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "fraud_loss_rate", title: "Fraud loss rate (value)", formula: "sum(if_else(fraud_flag, transaction_amount, 0)) / sum(transaction_amount)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "transaction_volume", title: "Transaction value", formula: "sum(transaction_amount)", unit: "currency"}
+  - {name: "average_transaction", title: "Average transaction value", formula: "mean(transaction_amount)", unit: "currency"}
+  - {name: "loan_to_value", title: "Average loan-to-value", formula: "mean(loan_amount / collateral_value)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "customers", title: "Customers", formula: "n_unique(customer_id)", unit: "count"}
+
+rules:
+  - {name: "amount_not_zero", check: "transaction_amount != 0", severity: "medium", message: "Zero-value transactions are usually test or reversal artefacts"}
+  - {name: "loan_amount_positive", check: "loan_amount > 0", severity: "high"}
+  - {name: "rate_in_range", check: "interest_rate >= 0 and interest_rate <= 100", severity: "high", message: "Interest rates outside 0-100 (percent) - check units (0.12 vs 12)"}
+  - {name: "score_in_range", check: "credit_score >= 300 and credit_score <= 900", severity: "medium", message: "Credit scores are normally 300-850 (FICO) or 300-900 (CIBIL)"}
+  - {name: "dpd_not_negative", check: "days_past_due >= 0", severity: "high"}
+  - {name: "income_positive", check: "income > 0", severity: "medium"}
+  - {name: "balance_within_limit", check: "balance <= credit_limit * 1.5", severity: "low", message: "Balances far over the limit need review (overlimit fees or data error)"}
+  - {name: "term_positive", check: "term_months > 0", severity: "medium"}
+
+recipes:
+  - {name: "debt_to_income", kind: "ratio", params: {numerator: debt, denominator: income}, description: "DTI ratio"}
+  - {name: "loan_to_income", kind: "ratio", params: {numerator: loan_amount, denominator: income}}
+  - {name: "utilization", kind: "ratio", params: {numerator: balance, denominator: credit_limit}, description: "Credit utilisation per account"}
+  - {name: "installment", kind: "formula", params: {formula: "loan_amount * (interest_rate / 1200) / (1 - (1 + interest_rate / 1200) ** (-term_months))"}, description: "Monthly instalment (EMI) from principal, annual rate in percent and term"}
+  - {name: "customer_txn", kind: "entity_aggregates", params: {entity: account_id, value: transaction_amount, aggs: [mean, std, max, count]}, description: "Spending profile per account"}
+  - {name: "txn_velocity", kind: "rolling", params: {entity: account_id, date: transaction_date, value: transaction_amount, windows: [3, 10]}, description: "Past-only rolling spend (fraud velocity)"}
+  - {name: "time_since_last_txn", kind: "time_since_last", params: {entity: account_id, date: transaction_date}}
+  - {name: "transaction_date", kind: "date_parts", params: {date: transaction_date}}
+  - {name: "account_age_days", kind: "tenure", params: {start: open_date, end: transaction_date}}
+
+use_cases:
+  - {name: "credit_scoring", title: "Credit scoring / probability of default", task: "binary", target: "default_flag", requires: [income], models: [logistic regression scorecard (WoE), gradient boosting with monotone constraints], metrics: [roc_auc, gini, ks, brier, calibration], description: "PD for application and behavioural scoring"}
+  - {name: "transaction_fraud", title: "Transaction fraud detection", task: "binary", target: "fraud_flag", requires: [transaction_amount], models: [gradient boosting, isolation forest for unlabelled], metrics: [pr_auc, recall_at_fixed_fpr, value-detected rate], description: "Real-time fraud scoring"}
+  - {name: "aml_anomaly", title: "AML anomaly detection", task: "anomaly", requires: [account_id, transaction_amount, transaction_date], models: [isolation forest, peer-group z-scores], metrics: [alert precision, SAR conversion]}
+  - {name: "customer_churn", title: "Customer attrition", task: "binary", requires: [customer_id, balance], models: [gradient boosting], metrics: [roc_auc, recall_at_k]}
+  - {name: "loss_given_default", title: "Loss given default (LGD)", task: "regression", requires: [loan_amount, collateral_value], models: [beta regression, gradient boosting], metrics: [rmse, mae]}
+  - {name: "collections_prioritisation", title: "Collections prioritisation", task: "binary", requires: [days_past_due, balance], models: [gradient boosting, uplift for treatment choice], metrics: [roc_auc, recovered amount]}
+  - {name: "cross_sell", title: "Next-best product / cross-sell", task: "recommendation", requires: [customer_id], models: [propensity models, collaborative filtering], metrics: [precision_at_k, conversion lift]}
+
+metrics:
+  - {name: "gini", title: "Gini coefficient", formula: "2 x AUC - 1", use: "credit scorecards"}
+  - {name: "ks", title: "Kolmogorov-Smirnov statistic", use: "max separation of good / bad score distributions"}
+  - {name: "psi", title: "Population stability index", use: "score / feature drift between development and current population"}
+  - {name: "recall_at_fixed_fpr", title: "Recall at fixed false-positive rate", use: "fraud (customer friction budget)"}
+  - {name: "brier", title: "Brier score", use: "calibration of PDs"}
+
+charts:
+  - {name: "default_by_score", chart: "bar", x: "credit_score", y: "default_flag", agg: "mean", title: "Default rate by score band"}
+  - {name: "amount_distribution", chart: "histogram", x: "transaction_amount", title: "Transaction amounts"}
+  - {name: "volume_trend", chart: "line", x: "transaction_date", y: "transaction_amount", agg: "sum", title: "Transaction value over time"}
+  - {name: "rate_vs_score", chart: "scatter", x: "credit_score", y: "interest_rate", title: "Pricing vs risk"}
+
+decisions:
+  - {when: "PD above the cut-off for the product's risk appetite, action: decline or refer to manual underwriting; price risk for borderline bands"}
+  - {when: "a transaction's fraud score exceeds the threshold, action: hold and step-up authentication (OTP / call) instead of a hard decline"}
+  - {when: "an account is 1-29 DPD with high cure probability", action: "soft reminder; escalate only low-cure accounts"}
+  - {when: "PSI of the score above 0.25", action: "re-validate and recalibrate the scorecard before further use"}
+
+glossary:
+  - {term: "KYC", full_form: "Know your customer", section: "fundamentals", definition: "Verifying a customer's identity and risk before opening an account."}
+  - {term: "AML", full_form: "Anti-money laundering", section: "risk_compliance", definition: "Controls that detect and report money laundering and terrorist financing.", related: [SAR, KYC], use_cases: [aml_anomaly]}
+  - {term: "SAR", full_form: "Suspicious activity report", section: "risk_compliance", definition: "A report filed with the regulator about possibly illicit activity."}
+  - {term: "Basel III", section: "risk_compliance", definition: "International capital, leverage and liquidity standards for banks."}
+  - {term: "IFRS 9", section: "risk_compliance", definition: "Accounting standard requiring expected credit loss provisions (stages 1-3).", related: [ECL]}
+  - {term: "CASA", full_form: "Current account savings account", section: "fundamentals", definition: "Low-cost deposits; the CASA ratio is their share of total deposits."}
+  - {term: "NBFC", full_form: "Non-banking financial company", section: "fundamentals", definition: "A lender that is not a licensed bank (India)."}
+  - {term: "Underwriting", section: "processes", definition: "Assessing an application's risk and deciding approval, amount and price."}
+  - {term: "Disbursal", section: "processes", definition: "Paying out an approved loan."}
+  - {term: "Collections", section: "processes", definition: "Recovering overdue payments, from reminders to legal action."}
+  - {term: "Write-off", section: "processes", definition: "Removing an uncollectible loan from the balance sheet (charge-off)."}
+  - {term: "Settlement", section: "processes", definition: "Final transfer of funds between banks after clearing."}
+  - {term: "Chargeback", section: "processes", definition: "A card transaction reversed at the cardholder's request."}
+  - {term: "Principal", section: "entities", definition: "The amount borrowed, excluding interest.", columns: [loan_amount, principal]}
+  - {term: "EMI", full_form: "Equated monthly instalment", section: "data_fields", definition: "Fixed monthly repayment of principal plus interest.", formula: "P r (1+r)^n / ((1+r)^n - 1)"}
+  - {term: "DPD", full_form: "Days past due", section: "data_fields", definition: "Days a payment is overdue; buckets 1-29, 30-59, 60-89, 90+.", columns: [dpd, days_past_due]}
+  - {term: "APR", full_form: "Annual percentage rate", section: "data_fields", definition: "Yearly cost of credit including fees."}
+  - {term: "MCC", full_form: "Merchant category code", section: "data_fields", definition: "Four-digit code classifying a card merchant's business."}
+  - {term: "NPA", full_form: "Non-performing asset", section: "kpis", definition: "A loan 90+ days overdue.", kpis: [delinquency_90_plus]}
+  - {term: "NIM", full_form: "Net interest margin", section: "kpis", definition: "Interest income minus interest expense, over earning assets."}
+  - {term: "Cost-to-income ratio", section: "kpis", definition: "Operating costs divided by operating income."}
+  - {term: "Approval rate", section: "kpis", definition: "Share of applications approved."}
+  - {term: "Roll rate", section: "kpis", definition: "Share of accounts moving from one delinquency bucket to the next."}
+  - {term: "Vintage analysis", section: "statistics", definition: "Default curves of loans grouped by origination month."}
+  - {term: "PD", full_form: "Probability of default", section: "financial", definition: "Likelihood a borrower defaults within a horizon (usually 12 months).", use_cases: [credit_scoring]}
+  - {term: "LGD", full_form: "Loss given default", section: "financial", definition: "Share of exposure lost if the borrower defaults.", use_cases: [loss_given_default]}
+  - {term: "EAD", full_form: "Exposure at default", section: "financial", definition: "Amount owed when default happens."}
+  - {term: "ECL", full_form: "Expected credit loss", section: "financial", definition: "Provision for credit losses.", formula: "PD x LGD x EAD"}
+  - {term: "RWA", full_form: "Risk-weighted assets", section: "financial", definition: "Assets weighted by risk for capital requirements."}
+  - {term: "DTI", full_form: "Debt-to-income ratio", section: "feature_engineering", definition: "Monthly debt payments over monthly income.", formula: "debt / income", columns: [dti]}
+  - {term: "LTV", full_form: "Loan-to-value ratio", section: "feature_engineering", definition: "Loan amount over collateral value.", formula: "loan / collateral value"}
+  - {term: "Credit utilisation", section: "feature_engineering", definition: "Revolving balance over credit limit.", formula: "balance / limit"}
+  - {term: "Transaction velocity", section: "feature_engineering", definition: "Number or value of transactions in a short window; a key fraud signal."}
+  - {term: "WoE", full_form: "Weight of evidence", section: "feature_engineering", definition: "ln(share of goods / share of bads) per bin; used in scorecards.", related: [IV]}
+  - {term: "IV", full_form: "Information value", section: "feature_engineering", definition: "Predictive power of a binned variable, from WoE."}
+  - {term: "Scorecard", section: "machine_learning", definition: "An interpretable points-based credit model (often logistic regression on WoE bins)."}
+  - {term: "Reject inference", section: "machine_learning", definition: "Estimating how rejected applicants would have performed, to reduce selection bias."}
+  - {term: "Behavioural score", section: "machine_learning", definition: "A score from an existing customer's account behaviour (vs application score)."}
+  - {term: "Graph neural network fraud detection", section: "deep_learning", definition: "Learning fraud rings from the network of accounts, devices and merchants."}
+  - {term: "Sequence models for transactions", section: "deep_learning", definition: "RNN / transformer models over a customer's transaction history."}
+  - {term: "Gini", section: "evaluation_metrics", definition: "2 x AUC - 1; the standard scorecard discrimination measure."}
+  - {term: "KS statistic", full_form: "Kolmogorov-Smirnov statistic", section: "evaluation_metrics", definition: "Maximum distance between cumulative score distributions of goods and bads."}
+  - {term: "PSI", full_form: "Population stability index", section: "evaluation_metrics", definition: "Drift of a score or feature distribution; above 0.25 is a major shift."}
+  - {term: "Stress testing", section: "forecasting_optimization", definition: "Projecting losses and capital under adverse economic scenarios."}
+  - {term: "ALM", full_form: "Asset-liability management", section: "forecasting_optimization", definition: "Managing interest-rate and liquidity risk between assets and liabilities."}
+  - {term: "Model risk management", section: "risk_compliance", definition: "Governance of model development, validation and use (SR 11-7).", related: [Model validation]}
+  - {term: "Adverse action notice", section: "risk_compliance", definition: "The reasons given to a declined applicant; requires explainable models."}
+  - {term: "Fair lending", section: "risk_compliance", definition: "Laws forbidding discrimination in credit (ECOA, Fair Housing)."}
+  - {term: "Risk appetite", section: "decisions", definition: "The level of risk the bank is willing to accept, used to set cut-offs."}
+  - {term: "Risk-based pricing", section: "decisions", definition: "Setting the interest rate according to the borrower's risk."}
+  - {term: "Portfolio dashboard", section: "reporting", definition: "Report of book size, delinquency, roll rates, vintages and provisions."}
+  - {term: "Through-the-cycle PD", section: "advanced", definition: "PD averaged over an economic cycle, vs point-in-time PD."}

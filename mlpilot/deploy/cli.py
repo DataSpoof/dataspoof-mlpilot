@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from pathlib import Path
 import sys
 
 
@@ -43,6 +44,12 @@ def _container():
 
 
 def main(argv=None):
+    for stream in (sys.stdout, sys.stderr):    # reports use ✓ · → : never crash a cp1252 console or pipe
+        try:
+            if (stream.encoding or "").lower().replace("-", "") != "utf8":
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     p = argparse.ArgumentParser(prog="mlpilot", description="Serve, score and package models.")
     p.add_argument("--registry", help="registry directory; then --model is NAME, NAME:VERSION or NAME:STAGE")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -157,7 +164,8 @@ def main(argv=None):
 
 # ── model CI/CD commands (see mlpilot.cicd) ───────────────────────
 _PIPELINE = ("train", "gate", "register", "promote", "release", "latest", "deploy-sagemaker", "cicd")
-_ENGINE = ("plan", "run", "approve", "status", "scan-model", "sbom", "backup", "restore", "dr-drill")
+_ENGINE = ("plan", "run", "approve", "status", "scan-model", "sbom", "backup", "restore", "dr-drill", "engines",
+           "install", "domains", "domain-report", "define")
 
 
 def _engine_parsers(sub):
@@ -205,6 +213,20 @@ def _engine_parsers(sub):
     pairs(dr, "--sqlite", "SQLite database (repeat)")
     dr.add_argument("--workdir", required=True)
     dr.add_argument("--rto-limit", type=float)
+    en = sub.add_parser("engines", help="list the modality engines installed here and how to add the rest")
+    en.add_argument("--json", action="store_true")
+    ins = sub.add_parser("install", help="install engines by name, e.g. mlpilot install vision audio")
+    ins.add_argument("engines", nargs="+", help="tabular, text, vision/image, audio, video, multimodal, serving, "
+                                               "monitoring, agents, hub, all")
+    ins.add_argument("--yes", action="store_true", help="run pip (default: print the command)")
+    sub.add_parser("domains", help="list the industry domain packs (KPIs, rules, use cases, glossary)")
+    drp = sub.add_parser("domain-report", help="detect the industry, map columns, compute KPIs and check business rules")
+    drp.add_argument("data", help="CSV / Parquet / any source mlpilot.read understands")
+    drp.add_argument("--domain", help="industry pack (default: detected)")
+    drp.add_argument("--out", help="write the Markdown report here")
+    dfn = sub.add_parser("define", help="look up a term in the domain glossaries, e.g. mlpilot define RevPAR")
+    dfn.add_argument("term")
+    dfn.add_argument("--domain")
 
 
 def _load_goal(args):
@@ -266,6 +288,36 @@ def _run_engine(args) -> int:
         drill = bk.dr_drill(kv(args.source), args.workdir, sqlite=kv(args.sqlite), rto_limit=args.rto_limit)
         print(drill.summary())
         return 0 if drill.passed else 1
+    if args.cmd == "engines":
+        from ..engines import engines_report, list_engines
+        print(list_engines().write_json() if args.json else engines_report())
+        return 0
+    if args.cmd in ("domains", "domain-report", "define"):
+        from .. import domains as dom
+        if args.cmd == "domains":
+            with __import__("polars").Config(tbl_rows=50, tbl_width_chars=160):
+                print(dom.list_domains())
+            return 0
+        if args.cmd == "define":
+            hits = dom.define(args.term, args.domain) or dom.search_terms(args.term, args.domain, limit=5).to_dicts()
+            for h in hits:
+                full = f" ({h['full_form']})" if h.get("full_form") else ""
+                print(f"{h['term']}{full} [{h['domain']} / {h['section']}]: {h['definition']}")
+                if h.get("formula"):
+                    print(f"    formula: {h['formula']}")
+            return 0 if hits else 1
+        report = dom.analyze(args.data, args.domain)
+        print(report.summary())
+        if args.out:
+            Path(args.out).write_text(report.to_markdown(), encoding="utf-8")
+            print(f"report written to {args.out}")
+        return 0
+    if args.cmd == "install":
+        import subprocess
+        from .. import packages
+        cmd = packages.install_command(args.engines)
+        print(" ".join(cmd))
+        return subprocess.call(cmd) if args.yes else 0
     if args.cmd == "sbom":
         from ..supply_chain import generate_sbom
         sbom = generate_sbom(args.out, all_packages=args.all)

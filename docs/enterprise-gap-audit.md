@@ -14,7 +14,7 @@ Statuses describe the code, not production proof. Cloud deployment, load, penetr
 disaster-recovery evidence come from running them, not from this table. It is the source of
 truth for the roadmap. Update a row only with a linked change and its tests.
 
-*Last updated: 2.3.0 development (autonomous engine, operations, governance, tenancy).*
+*Last updated: 2.4.0 (modality engines, video and multimodal, domain intelligence, Command Center). See the [verified feature matrix](feature-matrix.md) for the current evidence per capability.*
 
 ## 1 · Interfaces & developer experience — P0
 
@@ -22,7 +22,7 @@ truth for the roadmap. Update a row only with a linked change and its tests.
 |---|---|---|
 | Python SDK, one fit / transform / save contract | ✅ | `mlpilot.core` |
 | CLI for every stage | ✅ | `mlpilot …` (serve, score, train, gate, plan, run, approve, …) |
-| Notebooks | 🟡 | Titanic walkthrough; image / audio / text notebooks in progress |
+| Notebooks | ✅ | Seven master notebooks executed before each release - tabular, text, image, audio, video, multimodal and autonomous ML (`examples/01_…` to `07_…`) - plus the Titanic and enterprise walkthroughs |
 | REST API | ✅ | `deploy.server` (WSGI / ASGI) |
 | Web workspace (EDA studio, pipeline builder, experiment studio …) | 🟡 | Hub UI covers runs, models, approvals and audit. The full studio suite is a frontend project |
 | AI copilot (permission-aware) | ❌ | Builds on the execution engine's tool registry |
@@ -91,7 +91,7 @@ truth for the roadmap. Update a row only with a linked change and its tests.
 | Runs, params, metrics, artifacts, dataset fingerprints | ✅ | `registry.Tracker` |
 | Environment snapshot per run | ✅ | Execution engine `manifest.json` (packages, Python, OS, git commit, seed) |
 | Statistical comparison of experiments | 🟡 | `stats` has the tests; a "run A vs run B is significant?" helper is missing |
-| One-command reproduction of a run | 🟡 | Engine runs are resumable and record everything. Re-run-and-compare is missing |
+| One-command reproduction of a run | ✅ | Command Center *Reproduce* / `POST /api/autopilot/runs/{id}/reproduce` re-runs the goal on the same dataset version and seed; the manifests share a data fingerprint and Experiments compares the runs side by side |
 | Next-experiment recommendation | ❌ | |
 
 ## 8 · Model evaluation & explainability — P0

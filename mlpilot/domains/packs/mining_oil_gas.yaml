@@ -1,0 +1,81 @@
+name: mining_oil_gas
+title: Mining, Oil and Gas
+version: "1.0"
+group: Other industries
+description: Mines, wells, plants and heavy equipment - production, ore grade, drilling, equipment health, safety and energy.
+aliases: [mining, oil_and_gas, oil, gas, upstream, petroleum, drilling, minerals, energy_extraction]
+
+concepts:
+  site_id: {key: true, type: "id", synonyms: [well_id, mine_id, pit, field_id, well, rig_id, plant_id]}
+  equipment_id: {type: "id", synonyms: [asset_id, truck_id, pump_id, compressor_id, machine_id]}
+  timestamp: {key: true, type: "date", synonyms: [date, datetime, production_date, time]}
+  production: {key: true, type: "numeric", synonyms: [output, oil_rate, gas_rate, tonnes, bbl, production_volume, throughput]}
+  ore_grade: {type: "numeric", synonyms: [grade, head_grade, assay_grade]}
+  recovery_pct: {type: "numeric", synonyms: [recovery, metallurgical_recovery]}
+  water_cut: {type: "numeric", synonyms: [watercut, bsw]}
+  pressure: {type: "numeric", synonyms: [tubing_pressure, wellhead_pressure, casing_pressure]}
+  temperature: {type: "numeric", synonyms: [temp]}
+  vibration: {type: "numeric", synonyms: [vib]}
+  downtime_hours: {type: "numeric", synonyms: [downtime, nonproductive_time, npt]}
+  operating_hours: {type: "numeric", synonyms: [run_hours, uptime_hours]}
+  failure: {type: "bool", synonyms: [breakdown, failed, trip]}
+  energy_kwh: {type: "numeric", synonyms: [energy, power_consumption, fuel]}
+  incident: {type: "bool", synonyms: [safety_incident, accident, injury, lti]}
+  depth_m: {type: "numeric", synonyms: [depth, measured_depth]}
+  cost: {type: "numeric", synonyms: [opex, operating_cost, lifting_cost]}
+
+kpis:
+  - {name: "total_production", title: "Total production", formula: "sum(production)", unit: "units"}
+  - {name: "availability", title: "Equipment availability", formula: "sum(operating_hours) / (sum(operating_hours) + sum(downtime_hours))", unit: "ratio", direction: "higher_is_better"}
+  - {name: "average_grade", title: "Average ore grade", formula: "mean(ore_grade)", unit: "grade"}
+  - {name: "average_recovery", title: "Average recovery", formula: "mean(recovery_pct)", unit: "percent", direction: "higher_is_better"}
+  - {name: "energy_intensity", title: "Energy per unit produced", formula: "sum(energy_kwh) / sum(production)", unit: "kWh/unit", direction: "lower_is_better"}
+  - {name: "cost_per_unit", title: "Cost per unit (lifting cost)", formula: "sum(cost) / sum(production)", unit: "currency/unit", direction: "lower_is_better"}
+  - {name: "incident_rate", title: "Safety incident rate (records)", formula: "share(incident)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "average_water_cut", title: "Average water cut", formula: "mean(water_cut)", unit: "ratio", direction: "lower_is_better"}
+
+rules:
+  - {name: "production_not_negative", check: "production >= 0", severity: "high"}
+  - {name: "recovery_in_range", check: "recovery_pct >= 0 and recovery_pct <= 100", severity: "medium"}
+  - {name: "water_cut_in_range", check: "water_cut >= 0 and water_cut <= 100", severity: "medium"}
+  - {name: "hours_plausible", check: "operating_hours + downtime_hours <= 24.5", severity: "low", message: "More than 24 hours in a daily record"}
+
+recipes:
+  - {name: "site_rolling_production", kind: "rolling", params: {entity: site_id, date: timestamp, value: production, windows: [7, 30]}, description: "Decline-curve inputs"}
+  - {name: "equipment_pressure_trend", kind: "rolling", params: {entity: equipment_id, date: timestamp, value: pressure, windows: [6, 24]}}
+  - {name: "energy_per_unit", kind: "ratio", params: {numerator: energy_kwh, denominator: production}}
+  - {name: "reading_time", kind: "date_parts", params: {date: timestamp}}
+
+use_cases:
+  - {name: "production_forecasting", title: "Production / decline forecasting", task: "forecasting", target: "production", requires: [site_id, timestamp], models: [decline-curve analysis, Forecaster, gradient boosting], metrics: [mape, rmse]}
+  - {name: "equipment_failure", title: "Equipment failure prediction", task: "binary", target: "failure", requires: [equipment_id], models: [gradient boosting on sensor windows, survival], metrics: [recall, lead time]}
+  - {name: "grade_prediction", title: "Ore grade estimation", task: "regression", target: "ore_grade", models: [kriging, gradient boosting], metrics: [rmse]}
+  - {name: "anomaly_detection", title: "Process anomaly detection", task: "anomaly", requires: [timestamp], models: [isolation forest, AutoAnomaly], metrics: [precision_at_k]}
+  - {name: "safety_risk", title: "Safety incident risk", task: "binary", target: "incident", models: [gradient boosting], metrics: [recall]}
+
+charts:
+  - {name: "production_trend", chart: "line", x: "timestamp", y: "production", agg: "sum", title: "Production over time"}
+  - {name: "production_by_site", chart: "bar", x: "site_id", y: "production", agg: "sum", title: "Production by site"}
+
+decisions:
+  - {when: "a well's decline is steeper than its type curve, action: evaluate workover or artificial-lift changes"}
+  - {when: "equipment failure risk is high", action: "plan maintenance in the next shutdown and stage spares"}
+
+glossary:
+  - {term: "Decline curve analysis", section: "forecasting_optimization", definition: "Forecasting well production from its historical decline (Arps)."}
+  - {term: "Water cut", section: "data_fields", definition: "Water share of produced liquids.", columns: [water_cut]}
+  - {term: "BOE", full_form: "Barrel of oil equivalent", section: "data_fields", definition: "Unit combining oil and gas by energy content."}
+  - {term: "NPT", full_form: "Non-productive time", section: "kpis", definition: "Drilling or production time lost to problems."}
+  - {term: "Lifting cost", section: "financial", definition: "Operating cost per barrel produced."}
+  - {term: "Ore grade", section: "data_fields", definition: "Concentration of the valuable mineral in ore."}
+  - {term: "Recovery", section: "kpis", definition: "Share of mineral recovered by processing."}
+  - {term: "Strip ratio", section: "kpis", definition: "Waste moved per tonne of ore."}
+  - {term: "Kriging", section: "statistics", definition: "Geostatistical interpolation of grades between samples."}
+  - {term: "Block model", section: "entities", definition: "3D grid of grade and rock properties used for mine planning."}
+  - {term: "Artificial lift", section: "processes", definition: "Pumps or gas lift increasing well flow."}
+  - {term: "Workover", section: "processes", definition: "Intervention to repair or stimulate a well."}
+  - {term: "SCADA", section: "data_engineering", definition: "Supervisory control and data acquisition of field sensors."}
+  - {term: "LTIFR", full_form: "Lost-time injury frequency rate", section: "risk_compliance", definition: "Lost-time injuries per million hours worked."}
+  - {term: "HSE", full_form: "Health safety and environment", section: "risk_compliance", definition: "Management of workplace and environmental risks."}
+  - {term: "Reservoir simulation", section: "advanced", definition: "Numerical model of fluid flow in a reservoir."}
+  - {term: "Seismic interpretation models", section: "deep_learning", definition: "Neural networks identifying structures in seismic data."}

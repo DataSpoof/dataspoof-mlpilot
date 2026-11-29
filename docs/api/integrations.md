@@ -740,7 +740,7 @@ Returns `{our run id: mlflow run id}`; runs already exported are skipped.
 ### class `AutoMLPyfunc`
 
 ```python
-class AutoMLPyfunc(mlflow.pyfunc.PythonModel):
+class AutoMLPyfunc(PythonModel):
 ```
 
 Wraps a saved AutoML / AutoCluster / Forecaster directory as an MLflow pyfunc model.

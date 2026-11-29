@@ -1,0 +1,191 @@
+name: retail
+title: Retail and E-commerce
+version: "1.0"
+group: Commerce and business
+description: Stores and online shops selling products to customers - orders, order lines, products, inventory, promotions and returns.
+aliases: [ecommerce, e_commerce, retail_and_ecommerce, store, shop, online_store, marketplace, fmcg, cpg]
+
+concepts:
+  order_id: {key: true, type: "id", synonyms: [order_no, order_number, invoice, invoice_no, invoice_id, transaction_id, txn_id, bill_no, receipt_id, basket_id], description: "Identifier of a customer order or receipt"}
+  customer_id: {key: true, type: "id", synonyms: [customer, cust_id, customer_no, client_id, shopper_id, member_id, loyalty_id, buyer_id], description: "Identifier of the buying customer"}
+  sku: {key: true, type: "id", synonyms: [product_id, item_id, item_code, article, article_id, stock_code, stockcode, product_code, upc, ean, asin], description: "Product / stock keeping unit"}
+  quantity: {key: true, type: "numeric", synonyms: [qty, units, units_sold, quantity_sold, items, pieces], description: "Units sold on the line"}
+  unit_price: {type: "numeric", synonyms: [price, selling_price, sale_price, unit_cost_price, mrp, list_price, item_price], description: "Price per unit charged"}
+  revenue: {key: true, type: "numeric", synonyms: [sales, sales_amount, amount, line_total, total, net_sales, gross_sales, gmv, order_value, sale_value, turnover], description: "Money received for the line or order"}
+  cost: {type: "numeric", synonyms: [cogs, cost_of_goods, unit_cost, product_cost, cost_price, purchase_price], description: "Cost of the goods sold"}
+  discount: {type: "numeric", synonyms: [discount_amount, markdown, promo_discount, coupon_value, rebate], description: "Discount given"}
+  order_date: {key: true, type: "date", synonyms: [date, invoice_date, transaction_date, purchase_date, sale_date, order_time, timestamp, created_at], description: "When the order was placed"}
+  store_id: {type: "id", synonyms: [store, shop_id, branch, branch_id, outlet, outlet_id, location_id, channel_id], description: "Store or sales channel"}
+  category: {type: "category", synonyms: [product_category, department, product_type, segment, class, subcategory, brand], description: "Product category"}
+  returned: {type: "bool", synonyms: [is_returned, return_flag, refunded, is_refund], description: "Whether the line was returned"}
+  stock_on_hand: {type: "numeric", synonyms: [inventory, stock, on_hand, stock_level, inventory_level, closing_stock], description: "Units in stock"}
+  promotion: {type: "bool", synonyms: [on_promo, promo, is_promotion, promo_flag, campaign_flag], description: "Sold under a promotion"}
+  country: {type: "category", synonyms: [region, market, state, city], description: "Market or geography"}
+  channel: {type: "category", synonyms: [sales_channel, platform, device, source], description: "Online / store / app channel"}
+
+entities:
+  - {name: "customer", key: "customer_id", description: "A person or business that buys"}
+  - {name: "order", key: "order_id", description: "One purchase event (receipt / basket), belongs to a customer and a store"}
+  - {name: "order_line", description: "One product on an order, with quantity, price and discount"}
+  - {name: "product", key: "sku", description: "A sellable item, grouped into categories"}
+  - {name: "store", key: "store_id", description: "Physical store, website or marketplace channel"}
+  - {name: "inventory_snapshot", description: "Stock on hand per product and store at a date"}
+processes:
+  - {name: "order_to_cash", steps: [browse, add to cart, checkout, payment, fulfilment, delivery, return / refund]}
+  - {name: "replenishment", steps: [demand forecast, reorder point check, purchase order, receiving, put-away, shelf]}
+  - {name: "promotion_cycle", steps: [plan, price change, run, measure uplift, post-promotion dip]}
+
+kpis:
+  - {name: "total_revenue", title: "Total revenue", formula: "sum(revenue)", fallbacks: ["sum(quantity * unit_price)"], unit: "currency", direction: "higher_is_better", description: "Gross sales value"}
+  - {name: "orders", title: "Orders", formula: "n_unique(order_id)", unit: "count", direction: "higher_is_better"}
+  - {name: "customers", title: "Active customers", formula: "n_unique(customer_id)", unit: "count", direction: "higher_is_better"}
+  - {name: "average_order_value", title: "Average order value (AOV)", formula: "sum(revenue) / n_unique(order_id)", fallbacks: ["sum(quantity * unit_price) / n_unique(order_id)"], unit: "currency", direction: "higher_is_better"}
+  - {name: "units_per_transaction", title: "Units per transaction (UPT)", formula: "sum(quantity) / n_unique(order_id)", unit: "count", direction: "higher_is_better"}
+  - {name: "average_selling_price", title: "Average selling price", formula: "sum(revenue) / sum(quantity)", fallbacks: ["mean(unit_price)"], unit: "currency"}
+  - {name: "gross_margin_pct", title: "Gross margin %", formula: "(sum(revenue) - sum(cost)) / sum(revenue)", fallbacks: ["(sum(revenue) - sum(cost * quantity)) / sum(revenue)"], unit: "ratio", direction: "higher_is_better", description: "Share of revenue left after the cost of goods"}
+  - {name: "discount_rate", title: "Discount rate", formula: "sum(discount) / (sum(revenue) + sum(discount))", unit: "ratio", direction: "lower_is_better"}
+  - {name: "return_rate", title: "Return rate", formula: "share(returned)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "repeat_customer_rate", title: "Repeat-customer rate", formula: "share(per(customer_id, n_unique(order_id)) > 1)", unit: "ratio", direction: "higher_is_better", description: "Share of customers with more than one order"}
+  - {name: "revenue_per_customer", title: "Revenue per customer", formula: "sum(revenue) / n_unique(customer_id)", unit: "currency", direction: "higher_is_better"}
+  - {name: "promo_share", title: "Promotional sales share", formula: "sum(if_else(promotion, revenue, 0)) / sum(revenue)", unit: "ratio"}
+  - {name: "skus_sold", title: "SKUs sold", formula: "n_unique(sku)", unit: "count"}
+  - {name: "sell_through_proxy", title: "Stock cover (units on hand per unit sold)", formula: "sum(stock_on_hand) / sum(quantity)", unit: "ratio", direction: "lower_is_better"}
+
+rules:
+  - {name: "quantity_not_negative", check: "quantity >= 0 or returned == True", optional: [returned], severity: "high", message: "Negative quantities must be flagged as returns"}
+  - {name: "price_positive", check: "unit_price > 0", severity: "high", message: "A zero or negative price is a data error or an unflagged giveaway"}
+  - {name: "line_total_consistent", check: "abs(revenue - quantity * unit_price) <= 0.02 * abs(revenue) + 0.01 + if_else(is_null(discount), 0, abs(discount))", optional: [discount], severity: "medium", message: "Line revenue should equal quantity x price (minus discount)"}
+  - {name: "discount_below_price", check: "discount <= revenue + discount", severity: "medium", message: "A discount can't exceed the pre-discount value"}
+  - {name: "cost_below_price", check: "cost <= unit_price * 3", severity: "low", message: "Cost far above the selling price - check units (per unit vs per line)"}
+  - {name: "order_not_in_future", check: "order_date <= today()", severity: "medium", message: "Orders dated in the future"}
+  - {name: "stock_not_negative", check: "stock_on_hand >= 0", severity: "medium", message: "Negative stock means unrecorded receipts or a sync problem"}
+
+recipes:
+  - {name: "rfm", kind: "rfm", params: {entity: customer_id, date: order_date, order: order_id, amount: revenue}, description: "Recency, frequency and monetary value per customer"}
+  - {name: "order_date", kind: "date_parts", params: {date: order_date}, description: "Calendar features for seasonality"}
+  - {name: "line_margin", kind: "formula", params: {formula: "revenue - cost * quantity"}, description: "Margin per line"}
+  - {name: "effective_price", kind: "ratio", params: {numerator: revenue, denominator: quantity}, description: "Price actually paid per unit"}
+  - {name: "sku_demand", kind: "entity_aggregates", params: {entity: sku, value: quantity, aggs: [mean, sum, count, std]}, description: "Demand profile per product"}
+  - {name: "customer_spend", kind: "entity_aggregates", params: {entity: customer_id, value: revenue, aggs: [mean, sum, count]}, description: "Spend profile per customer"}
+  - {name: "sku_rolling_demand", kind: "rolling", params: {entity: sku, date: order_date, value: quantity, windows: [7, 28]}, description: "Past-only rolling demand per product"}
+  - {name: "days_since_last_order", kind: "time_since_last", params: {entity: customer_id, date: order_date}, description: "Inter-purchase time"}
+
+use_cases:
+  - {name: "demand_forecasting", title: "Demand forecasting", task: "forecasting", target: "quantity", requires: [sku, order_date], models: [lightgbm with lags, ETS / Forecaster, hierarchical reconciliation], metrics: [wape, mape, bias, rmse], description: "Units per SKU / store / day or week to drive replenishment"}
+  - {name: "customer_churn", title: "Customer churn (lapse)", task: "binary", requires: [customer_id, order_date], models: [gradient boosting on RFM features, logistic regression], metrics: [roc_auc, recall_at_k, lift], description: "Customers unlikely to buy again in the next period"}
+  - {name: "customer_segmentation", title: "Customer segmentation", task: "clustering", requires: [customer_id, revenue], models: [k-means on RFM, gaussian mixture], metrics: [silhouette, segment size balance], description: "Groups for targeting and personalisation"}
+  - {name: "clv_prediction", title: "Customer lifetime value", task: "regression", requires: [customer_id, order_date, revenue], models: [BG/NBD + Gamma-Gamma, gradient boosting], metrics: [rmse, mae, top-decile capture]}
+  - {name: "basket_recommendation", title: "Product recommendations / market basket", task: "recommendation", requires: [order_id, sku], models: [association rules (apriori), item-item collaborative filtering], metrics: [precision_at_k, recall_at_k, coverage]}
+  - {name: "return_prediction", title: "Return prediction", task: "binary", target: "returned", requires: [sku], models: [gradient boosting], metrics: [roc_auc, precision, recall]}
+  - {name: "price_elasticity", title: "Price elasticity / markdown optimisation", task: "regression", target: "quantity", requires: [unit_price, sku, order_date], models: [log-log regression, causal uplift], metrics: [elasticity CI, revenue lift]}
+  - {name: "transaction_fraud", title: "Payment / promo fraud", task: "anomaly", requires: [order_id, revenue], models: [isolation forest, AutoAnomaly], metrics: [precision_at_k, alert rate]}
+
+metrics:
+  - {name: "wape", title: "Weighted absolute percentage error", formula: "sum(|actual - forecast|) / sum(actual)", use: "demand forecasting (robust to zero-demand days)"}
+  - {name: "forecast_bias", title: "Forecast bias", formula: "sum(forecast - actual) / sum(actual)", use: "over- / under-stocking tendency"}
+  - {name: "recall_at_k", title: "Recall at K", use: "churn and fraud campaigns with a fixed contact budget"}
+  - {name: "precision_at_k", title: "Precision at K", use: "recommendations"}
+  - {name: "lift", title: "Lift", use: "targeting performance over random"}
+
+charts:
+  - {name: "revenue_trend", chart: "line", x: "order_date", y: "revenue", agg: "sum", title: "Revenue over time"}
+  - {name: "category_mix", chart: "bar", x: "category", y: "revenue", agg: "sum", title: "Revenue by category"}
+  - {name: "store_performance", chart: "bar", x: "store_id", y: "revenue", agg: "sum", title: "Revenue by store"}
+  - {name: "price_vs_units", chart: "scatter", x: "unit_price", y: "quantity", title: "Price vs units (elasticity)"}
+  - {name: "channel_split", chart: "pie", x: "channel", y: "revenue", agg: "sum", title: "Sales by channel"}
+
+decisions:
+  - {when: "forecast demand exceeds stock on hand plus open orders within lead time", action: "raise a replenishment order sized to forecast + safety stock - stock"}
+  - {when: "a SKU's demand declines for several periods, action: review assortment / markdown before it becomes dead stock"}
+  - {when: "a customer's churn risk is high and CLV is high, action: send a retention offer; skip low-value customers"}
+  - {when: "return rate of a SKU is far above its category", action: "check size guide, images and quality with the supplier"}
+  - {when: "a store underperforms peers with similar traffic", action: "compare conversion, stock availability and staffing"}
+
+glossary:
+  # fundamentals
+  - {term: "Retail", section: "fundamentals", definition: "Selling goods directly to end consumers through stores, websites or marketplaces."}
+  - {term: "Omnichannel", section: "fundamentals", definition: "One customer experience across stores, web, app and marketplaces, with shared stock and customer data.", related: [BOPIS, Ship from store]}
+  - {term: "D2C", full_form: "Direct to consumer", section: "fundamentals", definition: "A brand selling directly to shoppers without intermediaries."}
+  - {term: "Marketplace", section: "fundamentals", definition: "A platform where third-party sellers list products; the operator takes a commission (take rate)."}
+  - {term: "Assortment", section: "fundamentals", definition: "The set of products a store or channel offers; breadth (categories) and depth (variants per category)."}
+  - {term: "Planogram", section: "fundamentals", definition: "A diagram of where each product sits on the shelf."}
+  # processes
+  - {term: "BOPIS", full_form: "Buy online, pick up in store", section: "processes", definition: "Order online and collect at a store.", related: [Omnichannel]}
+  - {term: "Replenishment", section: "processes", definition: "Restocking products to target levels based on sales, forecasts and lead times.", related: [Reorder point, Safety stock]}
+  - {term: "Markdown", section: "processes", definition: "A permanent price reduction to clear stock.", related: [Promotion, Price elasticity]}
+  - {term: "Fulfilment", section: "processes", definition: "Picking, packing and shipping an order to the customer."}
+  - {term: "RTV", full_form: "Return to vendor", section: "processes", definition: "Sending unsold or defective goods back to the supplier."}
+  - {term: "Cycle count", section: "processes", definition: "Counting a subset of stock regularly instead of a full stock-take."}
+  # entities
+  - {term: "SKU", full_form: "Stock keeping unit", section: "entities", definition: "A unique code for one sellable item variant (size, colour).", columns: [sku, product_id, item_id], related: [UPC, EAN, ASIN], use_cases: [demand_forecasting]}
+  - {term: "UPC", full_form: "Universal product code", section: "entities", definition: "The 12-digit barcode used in North America.", related: [EAN, SKU]}
+  - {term: "EAN", full_form: "European article number", section: "entities", definition: "The 13-digit international barcode (GTIN-13).", related: [UPC]}
+  - {term: "Basket", section: "entities", definition: "All items bought together in one transaction.", columns: [order_id, basket_id], use_cases: [basket_recommendation]}
+  - {term: "Order line", section: "entities", definition: "One product on an order with its quantity, price and discount."}
+  # data fields
+  - {term: "GMV", full_form: "Gross merchandise value", section: "data_fields", definition: "Total value of goods sold before returns, discounts and fees.", columns: [gmv, gross_sales], kpis: [total_revenue]}
+  - {term: "Net sales", section: "data_fields", definition: "Gross sales minus returns, discounts and allowances.", formula: "gross sales - returns - discounts"}
+  - {term: "MRP", full_form: "Maximum retail price", section: "data_fields", definition: "The printed maximum price (India); discounts are measured against it."}
+  - {term: "Stock on hand", section: "data_fields", definition: "Units physically available at a location.", columns: [stock_on_hand, inventory]}
+  # KPIs
+  - {term: "AOV", full_form: "Average order value", section: "kpis", definition: "Revenue divided by number of orders.", formula: "revenue / orders", kpis: [average_order_value]}
+  - {term: "UPT", full_form: "Units per transaction", section: "kpis", definition: "Average units per order (basket size).", formula: "units / orders", kpis: [units_per_transaction]}
+  - {term: "Conversion rate", section: "kpis", definition: "Share of visitors (or footfall) who buy.", formula: "orders / visits"}
+  - {term: "Sell-through rate", section: "kpis", definition: "Share of received stock sold in a period.", formula: "units sold / units received"}
+  - {term: "Inventory turnover", section: "kpis", definition: "How many times stock is sold and replaced in a period.", formula: "COGS / average inventory"}
+  - {term: "GMROI", full_form: "Gross margin return on inventory investment", section: "kpis", definition: "Gross margin earned per unit of money invested in inventory.", formula: "gross margin / average inventory at cost"}
+  - {term: "Sales per square foot", section: "kpis", definition: "Store revenue divided by selling area; measures space productivity."}
+  - {term: "Like-for-like growth", section: "kpis", definition: "Sales growth of stores open in both periods (also comparable-store or same-store sales)."}
+  - {term: "CLV", full_form: "Customer lifetime value", section: "kpis", definition: "Expected total margin from a customer over the relationship.", related: [RFM], use_cases: [clv_prediction]}
+  - {term: "Repeat purchase rate", section: "kpis", definition: "Share of customers who order more than once.", kpis: [repeat_customer_rate]}
+  - {term: "Return rate", section: "kpis", definition: "Share of sold units or orders that are returned.", kpis: [return_rate]}
+  - {term: "Cart abandonment rate", section: "kpis", definition: "Share of carts created but not checked out."}
+  # financial
+  - {term: "COGS", full_form: "Cost of goods sold", section: "financial", definition: "Direct cost of the products sold.", columns: [cogs, cost]}
+  - {term: "Gross margin", section: "financial", definition: "Revenue minus COGS, often as a percentage of revenue.", formula: "(revenue - COGS) / revenue", kpis: [gross_margin_pct]}
+  - {term: "Shrinkage", section: "financial", definition: "Stock lost to theft, damage or admin errors, as a share of sales."}
+  - {term: "Open-to-buy", section: "financial", definition: "Budget left for purchasing stock in a period."}
+  - {term: "Take rate", section: "financial", definition: "Commission a marketplace keeps from each sale."}
+  # statistics / analysis
+  - {term: "Price elasticity", section: "statistics", definition: "Percentage change in units sold for a 1% price change.", formula: "d ln(quantity) / d ln(price)", use_cases: [price_elasticity]}
+  - {term: "Cannibalisation", section: "statistics", definition: "Sales one product takes from another (often during promotions)."}
+  - {term: "Halo effect", section: "statistics", definition: "Extra sales of related products caused by promoting one product."}
+  - {term: "Seasonality index", section: "statistics", definition: "Ratio of a period's typical demand to the average period."}
+  # data engineering
+  - {term: "POS data", full_form: "Point of sale data", section: "data_engineering", definition: "Transaction lines captured at the till, the core retail fact table."}
+  - {term: "Product master", section: "data_engineering", definition: "The reference table of products with category, brand, size, cost and lifecycle."}
+  - {term: "Slowly changing dimension", section: "data_engineering", definition: "A dimension (price, category) whose history must be kept for correct analysis."}
+  # feature engineering
+  - {term: "RFM", full_form: "Recency, frequency, monetary", section: "feature_engineering", definition: "Days since last purchase, number of purchases and spend per customer.", related: [CLV], use_cases: [customer_churn, customer_segmentation]}
+  - {term: "Lag features", section: "feature_engineering", definition: "Past demand values (last week, same week last year) used to predict future demand."}
+  - {term: "Product affinity", section: "feature_engineering", definition: "How often two products are bought together (support, confidence, lift)."}
+  # machine learning
+  - {term: "Market basket analysis", section: "machine_learning", definition: "Finding product combinations bought together using association rules.", related: [Apriori, Lift], use_cases: [basket_recommendation]}
+  - {term: "Next best offer", section: "machine_learning", definition: "The product or offer most likely to convert for a given customer."}
+  - {term: "Cold start", section: "machine_learning", definition: "Predicting for new products or customers without history."}
+  # deep learning
+  - {term: "Two-tower model", section: "deep_learning", definition: "A neural recommender that embeds users and items separately and scores by similarity."}
+  - {term: "Visual search", section: "deep_learning", definition: "Finding similar products from a photo using image embeddings."}
+  # forecasting / optimisation
+  - {term: "Safety stock", section: "forecasting_optimization", definition: "Extra stock to absorb demand and lead-time uncertainty.", formula: "z x demand std x sqrt(lead time)"}
+  - {term: "Reorder point", section: "forecasting_optimization", definition: "Stock level that triggers a new order.", formula: "lead-time demand + safety stock"}
+  - {term: "EOQ", full_form: "Economic order quantity", section: "forecasting_optimization", definition: "Order size minimising ordering plus holding cost.", formula: "sqrt(2 x demand x order cost / holding cost)"}
+  - {term: "Hierarchical forecasting", section: "forecasting_optimization", definition: "Forecasts at SKU, category and total level made consistent (reconciled)."}
+  - {term: "Dynamic pricing", section: "forecasting_optimization", definition: "Changing prices with demand, competition and stock."}
+  # evaluation metrics
+  - {term: "WAPE", full_form: "Weighted absolute percentage error", section: "evaluation_metrics", definition: "Sum of absolute errors divided by sum of actuals; robust to zero sales.", formula: "sum|actual - forecast| / sum(actual)"}
+  - {term: "Forecast bias", section: "evaluation_metrics", definition: "Systematic over- or under-forecasting.", formula: "sum(forecast - actual) / sum(actual)"}
+  - {term: "Fill rate", section: "evaluation_metrics", definition: "Share of demand served from stock."}
+  # risk / compliance
+  - {term: "PCI DSS", full_form: "Payment Card Industry Data Security Standard", section: "risk_compliance", definition: "Security standard for handling card payments."}
+  - {term: "GDPR", full_form: "General Data Protection Regulation", section: "risk_compliance", definition: "EU law on personal data; affects customer analytics and consent."}
+  - {term: "Chargeback", section: "risk_compliance", definition: "A card payment reversed by the issuing bank, often due to fraud or disputes."}
+  # reporting
+  - {term: "Category review", section: "reporting", definition: "Periodic report on a category's sales, margin, share and assortment."}
+  - {term: "Flash report", section: "reporting", definition: "Daily or weekly sales snapshot vs plan and last year."}
+  # decisions
+  - {term: "Assortment rationalisation", section: "decisions", definition: "Removing low-performing SKUs to free space and capital."}
+  - {term: "Markdown optimisation", section: "decisions", definition: "Choosing the timing and depth of markdowns to maximise margin and clear stock."}
+  # advanced
+  - {term: "Halo and cannibalisation modelling", section: "advanced", definition: "Estimating cross-product effects of promotions to measure true incremental sales."}
+  - {term: "Uplift modelling", section: "advanced", definition: "Predicting the incremental effect of an offer on each customer (treated vs control).", related: [Next best offer]}

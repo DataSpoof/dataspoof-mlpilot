@@ -7,3 +7,5 @@
 ## Policy (OPA)
 
 ::: mlpilot.hub.policy
+
+::: mlpilot.hub.platform

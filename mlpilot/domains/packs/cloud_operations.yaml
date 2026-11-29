@@ -1,0 +1,77 @@
+name: cloud_operations
+title: IT Infrastructure and Cloud Operations
+version: "1.0"
+group: Technology and digital businesses
+description: Services, hosts, containers and cloud accounts - metrics, logs, traces, incidents, deployments and cloud spend.
+aliases: [devops, sre, aiops, it_operations, cloud, infrastructure, observability, finops]
+
+concepts:
+  service: {key: true, type: "category", synonyms: [service_name, app, application, microservice, component]}
+  host: {type: "id", synonyms: [hostname, instance_id, node, pod, container_id, server]}
+  timestamp: {key: true, type: "date", synonyms: [time, ts, datetime, date]}
+  cpu_util: {key: true, type: "numeric", synonyms: [cpu, cpu_usage, cpu_percent, cpu_utilization]}
+  memory_util: {type: "numeric", synonyms: [memory, mem_usage, memory_percent, ram]}
+  latency_ms: {type: "numeric", synonyms: [latency, response_time, p95_latency, duration_ms]}
+  requests: {type: "numeric", synonyms: [request_count, rps, throughput, hits]}
+  errors: {type: "numeric", synonyms: [error_count, http_5xx, failures]}
+  incident: {type: "bool", synonyms: [is_incident, outage, alert, anomaly]}
+  cost: {type: "numeric", synonyms: [cloud_cost, spend, unblended_cost, cost_usd]}
+  region: {type: "category", synonyms: [zone, availability_zone, datacenter]}
+  deployments: {type: "numeric", synonyms: [deploys, releases]}
+  disk_util: {type: "numeric", synonyms: [disk, disk_usage]}
+
+kpis:
+  - {name: "error_rate", title: "Error rate", formula: "sum(errors) / sum(requests)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "availability", title: "Availability (non-error share)", formula: "1 - sum(errors) / sum(requests)", unit: "ratio", direction: "higher_is_better"}
+  - {name: "p95_latency", title: "P95 latency (ms)", formula: "quantile(latency_ms, 0.95)", unit: "ms", direction: "lower_is_better"}
+  - {name: "average_cpu", title: "Average CPU utilisation", formula: "mean(cpu_util)", unit: "percent"}
+  - {name: "incident_share", title: "Share of intervals with incidents", formula: "share(incident)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "total_cost", title: "Cloud cost", formula: "sum(cost)", unit: "currency", direction: "lower_is_better"}
+  - {name: "cost_per_request", title: "Cost per 1000 requests", formula: "sum(cost) / sum(requests) * 1000", unit: "currency", direction: "lower_is_better"}
+
+rules:
+  - {name: "cpu_in_range", check: "cpu_util >= 0 and cpu_util <= 100", severity: "medium", message: "CPU outside 0-100% (or a 0-1 scale)"}
+  - {name: "errors_within_requests", check: "errors <= requests", severity: "high"}
+  - {name: "latency_not_negative", check: "latency_ms >= 0", severity: "high"}
+
+recipes:
+  - {name: "cpu_rolling", kind: "rolling", params: {entity: host, date: timestamp, value: cpu_util, windows: [5, 60]}}
+  - {name: "error_ratio", kind: "ratio", params: {numerator: errors, denominator: requests}}
+  - {name: "service_baseline", kind: "entity_aggregates", params: {entity: service, value: latency_ms, aggs: [mean, std]}}
+  - {name: "reading_time", kind: "date_parts", params: {date: timestamp}}
+
+use_cases:
+  - {name: "anomaly_detection", title: "Metric anomaly detection", task: "anomaly", requires: [timestamp], models: [seasonal baselines, AutoAnomaly], metrics: [precision, alert noise]}
+  - {name: "incident_prediction", title: "Incident prediction", task: "binary", target: "incident", models: [gradient boosting on metric windows], metrics: [recall, lead time]}
+  - {name: "capacity_forecasting", title: "Capacity forecasting", task: "forecasting", requires: [cpu_util, timestamp], models: [Forecaster], metrics: [mape]}
+  - {name: "cost_optimisation", title: "Cloud cost optimisation / rightsizing", task: "optimization", requires: [cost, cpu_util], models: [utilisation rules + forecasting], metrics: [savings]}
+  - {name: "log_classification", title: "Log / alert classification", task: "multiclass", models: [text classification], metrics: [f1_macro]}
+
+charts:
+  - {name: "latency_trend", chart: "line", x: "timestamp", y: "latency_ms", agg: "mean", title: "Latency over time"}
+  - {name: "cost_by_service", chart: "bar", x: "service", y: "cost", agg: "sum", title: "Cost by service"}
+
+decisions:
+  - {when: "error budget burn rate exceeds the SLO policy", action: "freeze risky deployments and focus on reliability"}
+  - {when: "an instance's CPU stays below 10% for weeks, action: downsize or consolidate"}
+
+glossary:
+  - {term: "SLI", full_form: "Service level indicator", section: "kpis", definition: "A measured aspect of service (latency, availability)."}
+  - {term: "SLO", full_form: "Service level objective", section: "kpis", definition: "Target value for an SLI."}
+  - {term: "SLA", full_form: "Service level agreement", section: "risk_compliance", definition: "Contractual commitment with penalties."}
+  - {term: "Error budget", section: "decisions", definition: "Allowed unreliability (1 - SLO) that can be spent on change."}
+  - {term: "MTTR", full_form: "Mean time to recovery", section: "kpis", definition: "Average time to restore service."}
+  - {term: "P95 latency", section: "kpis", definition: "95th-percentile response time.", kpis: [p95_latency]}
+  - {term: "Golden signals", section: "fundamentals", definition: "Latency, traffic, errors and saturation."}
+  - {term: "Observability", section: "fundamentals", definition: "Understanding systems from metrics, logs and traces."}
+  - {term: "Distributed tracing", section: "data_engineering", definition: "Following a request across services (OpenTelemetry)."}
+  - {term: "Cardinality", section: "data_engineering", definition: "Number of unique label combinations in metrics; drives storage cost."}
+  - {term: "AIOps", section: "machine_learning", definition: "ML applied to operations data - anomaly detection, correlation, root cause."}
+  - {term: "Root cause analysis", section: "processes", definition: "Finding the underlying cause of an incident."}
+  - {term: "Postmortem", section: "processes", definition: "Blameless review of an incident and follow-up actions."}
+  - {term: "FinOps", section: "financial", definition: "Practice of managing cloud spend collaboratively."}
+  - {term: "Reserved instances", section: "financial", definition: "Discounted capacity for a commitment."}
+  - {term: "Rightsizing", section: "forecasting_optimization", definition: "Matching instance sizes to actual utilisation."}
+  - {term: "Autoscaling", section: "forecasting_optimization", definition: "Adding or removing capacity with load."}
+  - {term: "DORA metrics", section: "reporting", definition: "Deployment frequency, lead time, change failure rate and MTTR."}
+  - {term: "Chaos engineering", section: "advanced", definition: "Injecting failures to test resilience."}

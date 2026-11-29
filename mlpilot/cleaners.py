@@ -455,6 +455,12 @@ class GroupRareCategories(Step):
                 continue
             if p["columns"] is None and s.n_unique() > p["max_unique"]:
                 continue                                      # free text / identifiers
+            if p["columns"] is None and df.schema[c] == pl.String:
+                from .quality.profile import semantic_type
+                if semantic_type(s, c) == "text":
+                    # free text: every new sentence is "unseen", so grouping would turn all of them
+                    # into other_label at prediction time (and blank their text embeddings)
+                    continue
             counts = s.value_counts()
             kept = counts.filter(pl.col("count") >= p["min_frequency"] * s.len())[c].to_list()
             keep[c] = sorted(kept)

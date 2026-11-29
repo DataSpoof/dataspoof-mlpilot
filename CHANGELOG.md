@@ -3,6 +3,90 @@
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org/)
 (see the [versioning policy](https://dataspoof.github.io/dataspoof-mlpilot/policies/)).
 
+## [2.4.0] — 2026-11-28
+
+### Added: install only what you need
+- **Capability packages:** `dataspoof-mlpilot-core`, `-tabular`, `-text`, `-vision`, `-audio`,
+  `-video`, `-multimodal`, `-serving`, `-agents`, `-hub` and `-integrations`. Each is a slim
+  distribution that pins the same MLPilot version with exactly that capability's extras.
+  - Generated from `mlpilot/packages.py` by `scripts/gen_packages.py` (`--check` in CI).
+  - New extras `[video]` and `[multimodal]`.
+- **CLI:** `mlpilot engines` lists installed engines and how to add the rest;
+  `mlpilot install vision audio` prints, or with `--yes` runs, the pip command.
+
+### Added: modality engines (`mlpilot.engines`)
+- **One contract for every data type:** `ModalityEngine` covers ingest → validate → preprocess →
+  features → AutoML → evaluate.
+  - `EnginePipeline` runs it end to end and returns an `EngineResult`: dataset metadata, config,
+    model, held-out metrics, quality report, reproducibility manifest, execution log and lineage.
+  - Pipelines `save` / `load` and `predict`.
+- **Engines:** `TabularPipeline`, `TextPipeline`, `VisionPipeline`, `AudioPipeline`,
+  `VideoPipeline`, `MultimodalPipeline`, plus `auto_pipeline` / `detect_modality`.
+- **Plugins:** discovered through the `mlpilot.engines` entry-point group, without importing their
+  dependencies; `register_engine` registers one at run time.
+- **Video** (`mlpilot.media.video`): `scan_videos`, `video_quality_report` (unreadable, empty, short,
+  low-resolution, frozen, dark, duplicate clips, mixed frame rates), `read_frames` (uniform / per
+  second / per scene), `detect_scenes`, `motion_features` (optical flow), `video_features`,
+  `extract_frames`.
+- **Multimodal:** detects each column's modality and fuses the features (early fusion).
+  - Rows missing a modality keep the others, with `<column>__missing` indicators.
+  - Training feature columns are kept, so a batch with no files of one kind still scores.
+  - Modality importance: the held-out metric drop when one modality is shuffled.
+
+### Added: domain intelligence (`mlpilot.domains`)
+- **25 versioned industry packs and a shared data-science glossary:**
+  - 419 concepts with column synonyms, 208 KPIs, 106 business rules, 114 feature recipes and
+    131 ML use cases;
+  - 749 glossary terms in 17 standard sections;
+  - Retail, banking, manufacturing, transportation and healthcare are the deep packs.
+- **Analysis:** `detect_domain`, `map_columns` (confidence scores, `needs_confirmation`, `confirm`),
+  `compute_kpis`, `check_rules`, `add_domain_features` (RFM, entity aggregates, past-only rolling
+  windows, ratios, tenure …), `recommend_use_cases`, `analyze` (report with `summary` /
+  `to_markdown`), and `glossary` / `define` / `search_terms`.
+- **Formulas:** KPIs and rules use a safe expression language, parsed and compiled to Polars, with
+  no `eval`.
+- **Company packs** extend industry packs (`extends:`), load from `MLPILOT_DOMAIN_PATH` or
+  `register_domain`, and are checked with `validate_pack`.
+- **Orchestration:** goals take `domain` (named industries are detected in plain-English requests)
+  and `max_rule_violations`. Runs get a `domain_analysis` step that writes `domain_report.md` and can
+  gate on high-severity rule violations.
+- **CLI:** `mlpilot domains`, `mlpilot domain-report DATA`, `mlpilot define TERM`.
+
+### Added: the Command Center (Hub web UI and API)
+- **Twelve screens:**
+  - Dashboard;
+  - AutoPilot: plan from plain English, run, four-eyes approval in the UI, live steps, reports,
+    reproduce;
+  - Projects;
+  - Data Studio: preview a step pipeline on a sample, save as a new dataset version with lineage;
+  - Datasets: versions, profile, quality, industry analysis, compare, impact analysis;
+  - Workflow Builder: validate, DAG, YAML, versioned workflows;
+  - Experiments: grouping and run comparison;
+  - Model Registry;
+  - Deployments: direct / canary / shadow / blue-green records with promotion and rollback, health
+    from monitoring;
+  - Monitoring: trends, alerts, root-cause diagnosis;
+  - Governance: policy engine with metric limits, signed models, mandatory risk review and highest
+    allowed risk; compliance; risk classification; approvals; audit;
+  - Settings: members, tokens, engines, capability packages, industry packs, glossary.
+- **New tables:** projects, datasets, workflows, AutoPilot runs and deployments, plus a `risk`
+  column on model versions (added in place to existing databases).
+- **AutoPilot runs** execute in a background job. Successful runs publish their model to the Hub
+  registry in the stage they reached (approvers recorded) and log an experiment run.
+
+### Added: examples and docs
+- **Seven master notebooks**, executed: `examples/01_tabular_end_to_end` … `07_autonomous_ml_workflow`,
+  each with Basic, Advanced and Production parts (`scripts/build_example_notebooks.py`).
+- **Guides:** engines & modular installation, domain intelligence, Command Center.
+- **[Verified feature matrix](https://dataspoof.github.io/dataspoof-mlpilot/feature-matrix/):** every capability with its test evidence,
+  and what is not built.
+
+### Fixed
+- **AutoML on free-text columns** embedded nothing for new rows. `GroupRareCategories` treated
+  sentences as categories, so every unseen text became "Other" before the embeddings. Free text is
+  now left alone.
+- **The CLI** writes UTF-8, so reports no longer crash a cp1252 Windows console or pipe.
+
 ## [2.3.1] — 2026-11-22
 
 ### Fixed (found by a test sweep of every public function)
@@ -104,8 +188,8 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
   suites and a live sequence (autonomous run, model scan, DR drill, SBOM) and uploads the
   evidence.
 - **Docs:**
-  - [Autonomous engine & operations guide](docs/guide/enterprise-operations.md);
-  - [enterprise gap audit](docs/enterprise-gap-audit.md);
+  - [Autonomous engine & operations guide](https://dataspoof.github.io/dataspoof-mlpilot/guide/enterprise-operations/);
+  - [enterprise gap audit](https://dataspoof.github.io/dataspoof-mlpilot/enterprise-gap-audit/);
   - the GitHub-readable API reference is now generated by `scripts/gen_api_ref.py`.
 
 ### Fixed

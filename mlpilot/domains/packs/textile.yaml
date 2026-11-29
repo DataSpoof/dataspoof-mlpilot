@@ -1,0 +1,86 @@
+name: textile
+title: Textile, Garment and Apparel
+version: "1.0"
+group: Industrial and supply chain
+description: Fabric and garment manufacturing and apparel exports - orders, styles, fabric consumption, cutting, sewing lines, quality and shipments.
+aliases: [garment, apparel, fashion_manufacturing, textiles, rmg, clothing, export_house]
+
+concepts:
+  order_id: {key: true, type: "id", synonyms: [po_number, purchase_order, buyer_po, order_no]}
+  style_id: {key: true, type: "id", synonyms: [style, style_no, article, design_id]}
+  buyer: {type: "category", synonyms: [customer, brand, client]}
+  line_id: {type: "id", synonyms: [sewing_line, line, team]}
+  order_qty: {key: true, type: "numeric", synonyms: [quantity, pieces, order_quantity, pcs]}
+  produced_qty: {type: "numeric", synonyms: [output, produced, sewn_qty, actual_production]}
+  target_qty: {type: "numeric", synonyms: [target, planned_output]}
+  defects: {type: "numeric", synonyms: [rejects, defect_count, alterations]}
+  fabric_consumed: {key: true, type: "numeric", synonyms: [fabric_used, fabric_meters, consumption, fabric_kg]}
+  fabric_planned: {type: "numeric", synonyms: [planned_consumption, bom_consumption, marker_consumption]}
+  gsm: {type: "numeric", synonyms: [fabric_gsm, weight_gsm]}
+  smv: {key: true, type: "numeric", synonyms: [sam, standard_minute_value, standard_allowed_minutes]}
+  operators: {type: "numeric", synonyms: [workers, no_of_workers, manpower]}
+  worked_minutes: {type: "numeric", synonyms: [available_minutes, working_minutes]}
+  ship_date: {type: "date", synonyms: [ex_factory, shipment_date, actual_ship_date]}
+  due_date: {type: "date", synonyms: [delivery_date, planned_ship_date, x_factory_date]}
+  date: {type: "date", synonyms: [production_date, day]}
+  size: {type: "category", synonyms: [size_code]}
+  fabric_type: {type: "category", synonyms: [fabric, material, composition]}
+
+kpis:
+  - {name: "line_efficiency", title: "Line efficiency", formula: "sum(produced_qty * smv) / sum(worked_minutes)", unit: "ratio", direction: "higher_is_better", description: "Produced standard minutes over minutes worked"}
+  - {name: "target_achievement", title: "Target achievement", formula: "sum(produced_qty) / sum(target_qty)", unit: "ratio", direction: "higher_is_better"}
+  - {name: "dhu", title: "DHU (defects per hundred units)", formula: "sum(defects) / sum(produced_qty) * 100", unit: "count", direction: "lower_is_better"}
+  - {name: "fabric_wastage", title: "Fabric wastage", formula: "(sum(fabric_consumed) - sum(fabric_planned)) / sum(fabric_planned)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "on_time_shipment", title: "On-time shipment rate", formula: "share(ship_date <= due_date)", unit: "ratio", direction: "higher_is_better"}
+  - {name: "fabric_per_piece", title: "Fabric per piece", formula: "sum(fabric_consumed) / sum(produced_qty)", unit: "m/pc"}
+  - {name: "output_per_operator", title: "Output per operator", formula: "sum(produced_qty) / sum(operators)", unit: "count"}
+
+rules:
+  - {name: "produced_not_above_order", check: "produced_qty <= order_qty * 1.05", severity: "low", message: "Production more than 5% above the order (excess cut)"}
+  - {name: "smv_plausible", check: "smv > 0 and smv < 200", severity: "medium"}
+  - {name: "defects_within_output", check: "defects <= produced_qty", severity: "high"}
+
+recipes:
+  - {name: "efficiency", kind: "formula", params: {formula: "produced_qty * smv / worked_minutes"}}
+  - {name: "wastage_ratio", kind: "formula", params: {formula: "(fabric_consumed - fabric_planned) / fabric_planned"}}
+  - {name: "style_history", kind: "entity_aggregates", params: {entity: style_id, value: defects, aggs: [mean, sum]}}
+  - {name: "slack_days", kind: "tenure", params: {start: date, end: due_date}}
+
+use_cases:
+  - {name: "fabric_consumption", title: "Fabric consumption prediction", task: "regression", target: "fabric_consumed", requires: [order_qty], models: [gradient boosting on style / size mix / GSM], metrics: [mape, rmse]}
+  - {name: "delivery_risk", title: "Late shipment risk", task: "binary", requires: [due_date, order_qty], models: [gradient boosting], metrics: [roc_auc, recall]}
+  - {name: "line_output_forecast", title: "Line output forecasting", task: "regression", target: "produced_qty", requires: [smv, operators], models: [gradient boosting with learning-curve features], metrics: [mape]}
+  - {name: "defect_detection", title: "Fabric / garment defect detection", task: "classification", models: [image classification on inspection photos], metrics: [recall, precision]}
+  - {name: "demand_forecasting", title: "Style / size demand forecasting", task: "forecasting", requires: [style_id], models: [Forecaster, gradient boosting], metrics: [wape]}
+
+charts:
+  - {name: "efficiency_by_line", chart: "bar", x: "line_id", y: "produced_qty", agg: "sum", title: "Output by line"}
+  - {name: "defects_by_style", chart: "bar", x: "style_id", y: "defects", agg: "sum", title: "Defects by style"}
+
+decisions:
+  - {when: "a line's efficiency trails its plan in the first days of a style, action: rebalance operations and add skilled operators"}
+  - {when: "predicted fabric consumption exceeds the booked quantity", action: "order fabric now or adjust the marker"}
+
+glossary:
+  - {term: "SMV", full_form: "Standard minute value", section: "data_fields", definition: "Standard time to make one garment (also SAM).", columns: [smv]}
+  - {term: "GSM", full_form: "Grams per square metre", section: "data_fields", definition: "Fabric weight.", columns: [gsm]}
+  - {term: "Tech pack", section: "entities", definition: "The specification of a style - measurements, materials, construction, trims."}
+  - {term: "BOM", full_form: "Bill of materials", section: "entities", definition: "Fabrics and trims needed per garment."}
+  - {term: "Marker", section: "processes", definition: "Layout of pattern pieces on fabric; marker efficiency drives wastage."}
+  - {term: "Cutting", section: "processes", definition: "Cutting fabric plies into garment pieces."}
+  - {term: "Sewing line balancing", section: "processes", definition: "Assigning operations to operators so the line flows evenly."}
+  - {term: "Finishing", section: "processes", definition: "Washing, pressing, folding and packing."}
+  - {term: "AQL", full_form: "Acceptable quality limit", section: "risk_compliance", definition: "Sampling standard for final inspections."}
+  - {term: "DHU", full_form: "Defects per hundred units", section: "kpis", definition: "Defects found per 100 inspected pieces.", kpis: [dhu]}
+  - {term: "Line efficiency", section: "kpis", definition: "Earned standard minutes over attended minutes.", kpis: [line_efficiency]}
+  - {term: "Fabric wastage", section: "kpis", definition: "Fabric used beyond the planned consumption.", kpis: [fabric_wastage]}
+  - {term: "Size ratio", section: "data_fields", definition: "Quantity split across sizes in an order."}
+  - {term: "Trims", section: "entities", definition: "Buttons, zippers, labels and other accessories."}
+  - {term: "Lead time", section: "kpis", definition: "Days from order confirmation to ex-factory."}
+  - {term: "Ex-factory date", section: "data_fields", definition: "Date goods leave the factory for shipment."}
+  - {term: "FOB", full_form: "Free on board", section: "financial", definition: "Price including delivery to the port of export."}
+  - {term: "CMT", full_form: "Cut make trim", section: "financial", definition: "Manufacturing charge excluding materials."}
+  - {term: "Learning curve", section: "feature_engineering", definition: "Efficiency rising over the first days of a new style."}
+  - {term: "Compliance audit", section: "risk_compliance", definition: "Buyer audits of labour, safety and environment (BSCI, WRAP)."}
+  - {term: "WIP", full_form: "Work in progress", section: "reporting", definition: "Pieces between cutting and finishing."}
+  - {term: "Automated fabric inspection", section: "deep_learning", definition: "Vision models detecting weaving and dyeing defects."}

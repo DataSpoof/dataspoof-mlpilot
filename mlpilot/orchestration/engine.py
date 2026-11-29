@@ -129,6 +129,9 @@ def plan(goal: Goal) -> Workflow:
         StepSpec("performance_profile", "performance_profile", needs=["automl"]),
     ]
     checks = ["evaluate", "performance_profile"]
+    if goal.domain:
+        steps.insert(2, StepSpec("domain_analysis", "domain_analysis", needs=["ingest"]))
+        checks.append("domain_analysis")
     if goal.explain:
         steps.append(StepSpec("explain", "explain", needs=["automl"], optional=True))
     if goal.sensitive:

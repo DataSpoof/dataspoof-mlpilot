@@ -191,3 +191,21 @@ def test_default_pipeline_on_real_data(tmp_path, name):
     assert reloaded.transform(df).equals(pipe.transform(df))
     if name == "Company_Data.csv":
         assert df["Advertising"].dtype == pl.String and clean["Advertising"].dtype == pl.Float64
+
+
+def test_rare_grouping_leaves_free_text_alone_so_new_texts_keep_their_meaning():
+    """Regression (2.4): on small data every sentence counted as a 'common category', so each new
+    sentence became 'Other' at prediction time and its text embedding was all zeros."""
+    import numpy as np
+    from mlpilot.cleaners import GroupRareCategories
+    rng = np.random.default_rng(0)
+    pos = ["loved it, works great and arrived quickly", "fantastic quality and lovely design, recommended"]
+    neg = ["terrible, it broke after one day and support ignored me", "awful quality, stopped working, no refund"]
+    df = pl.DataFrame({"review": [f"{rng.choice(pos if i % 2 else neg)} order {i}" for i in range(40)],
+                       "plan": ["a", "b"] * 20, "sentiment": ["pos" if i % 2 else "neg" for i in range(40)]})
+    step = GroupRareCategories().fit(df.head(30))
+    assert "review" not in step.state_["keep"] and "plan" in step.state_["keep"]
+    assert step.transform(df.tail(10))["review"].to_list() == df.tail(10)["review"].to_list()
+    model = ac.AutoML("sentiment", time_budget=10, max_trials=2, include=["logistic_regression"], cv=3,
+                      verbose=False).fit(df.head(30))
+    assert model.evaluate(df.tail(10))["accuracy"] >= 0.9

@@ -298,7 +298,10 @@ Check the data types of columns.
 def replace_symbols_and_convert_to_float(df)
 ```
 
-Replace symbols and convert to float using Polars.
+Convert currency / formatted-number text columns ("$1,250", "₹ 3,400.50") to Float64.
+
+Only text columns where almost every value becomes a number are converted; negative signs
+are kept, and dates, codes and hyphenated text are left unchanged.
 
 ### `replace_symbols()`
 
@@ -306,15 +309,21 @@ Replace symbols and convert to float using Polars.
 def replace_symbols(df)
 ```
 
-Strip currency/separator symbols ($ ₹ , - •) from string columns.
+Strip currency symbols and thousands separators from formatted-number text columns.
 
-Symbol removal runs in the Rust backend (parallel, per value).
+Same column rule as `replace_symbols_and_convert_to_float` (text that is a number once
+the symbols are gone); other text, including dates and hyphenated values, is untouched.
 
 ### `fix_incorrect_data_types()`
 
 ```python
-def fix_incorrect_data_types(df)
+def fix_incorrect_data_types(df, min_share: float=0.9)
 ```
+
+Convert text columns that hold numbers ("12", " 3.5 ", "1e3") to numeric dtypes.
+
+A column is converted only when at least `min_share` of its non-missing values parse as
+numbers, so genuine text columns are never wiped to nulls. Works on Polars and pandas frames.
 
 ### `fix_spelling_errors_in_columns()`
 
@@ -417,7 +426,7 @@ Returns:
 def check_skewness(df)
 ```
 
-Check skewness in numerical columns.
+Skewness of every numeric column: `{column: skewness}` (nulls ignored).
 
 ### `fix_skewness()`
 

@@ -1,0 +1,84 @@
+name: cybersecurity
+title: Cybersecurity
+version: "1.0"
+group: Technology and digital businesses
+description: Security operations - events, alerts, incidents, endpoints, authentication, network flows and vulnerabilities.
+aliases: [security, infosec, soc, siem, threat_detection, intrusion_detection, it_security]
+
+concepts:
+  event_id: {type: "id", synonyms: [alert_id, log_id, record_id]}
+  timestamp: {key: true, type: "date", synonyms: [time, event_time, ts, datetime, detected_at]}
+  src_ip: {key: true, type: "category", synonyms: [source_ip, client_ip, src_addr, ip]}
+  dst_ip: {type: "category", synonyms: [destination_ip, dest_ip, dst_addr]}
+  dst_port: {type: "numeric", synonyms: [destination_port, port, dport]}
+  protocol: {type: "category", synonyms: [proto, transport]}
+  user: {type: "id", synonyms: [username, user_id, account, principal]}
+  host: {type: "id", synonyms: [hostname, endpoint, device, asset]}
+  bytes: {type: "numeric", synonyms: [bytes_sent, bytes_out, total_bytes, flow_bytes, src_bytes]}
+  packets: {type: "numeric", synonyms: [packet_count, pkts]}
+  duration_s: {type: "numeric", synonyms: [duration, flow_duration]}
+  failed_login: {type: "bool", synonyms: [login_failed, auth_failure, failure]}
+  malicious: {key: true, type: "bool", synonyms: [label, attack, is_attack, is_malicious, threat, anomaly]}
+  attack_type: {type: "category", synonyms: [category, threat_type, attack_cat, classification]}
+  severity: {type: "category", synonyms: [priority, alert_severity, criticality]}
+  detected_time: {type: "date", synonyms: [detection_time, alert_time]}
+  resolved_time: {type: "date", synonyms: [closed_time, resolution_time, remediated_at]}
+  cvss: {type: "numeric", synonyms: [cvss_score, vuln_score]}
+
+kpis:
+  - {name: "attack_rate", title: "Malicious share of events", formula: "share(malicious)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "failed_login_rate", title: "Failed-login rate", formula: "share(failed_login)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "mttr_hours", title: "MTTR (hours)", formula: "mean(days_between(detected_time, resolved_time)) * 24", unit: "hours", direction: "lower_is_better"}
+  - {name: "mttd_hours", title: "MTTD (hours)", formula: "mean(days_between(timestamp, detected_time)) * 24", unit: "hours", direction: "lower_is_better"}
+  - {name: "unique_sources", title: "Unique source IPs", formula: "n_unique(src_ip)", unit: "count"}
+  - {name: "average_cvss", title: "Average CVSS", formula: "mean(cvss)", unit: "score", direction: "lower_is_better"}
+
+rules:
+  - {name: "port_in_range", check: "dst_port >= 0 and dst_port <= 65535", severity: "high"}
+  - {name: "bytes_not_negative", check: "bytes >= 0", severity: "high"}
+  - {name: "resolved_after_detected", check: "resolved_time >= detected_time", severity: "medium"}
+  - {name: "cvss_in_range", check: "cvss >= 0 and cvss <= 10", severity: "medium"}
+
+recipes:
+  - {name: "bytes_per_packet", kind: "ratio", params: {numerator: bytes, denominator: packets}}
+  - {name: "source_activity", kind: "entity_aggregates", params: {entity: src_ip, value: bytes, aggs: [count, sum, mean]}, description: "Per-source volume (scanning / exfiltration)"}
+  - {name: "user_rolling_failures", kind: "rolling", params: {entity: user, date: timestamp, value: failed_login, windows: [5, 20]}, description: "Brute-force signal"}
+  - {name: "event_time", kind: "date_parts", params: {date: timestamp}, description: "Off-hours activity"}
+
+use_cases:
+  - {name: "intrusion_detection", title: "Intrusion detection", task: "binary", target: "malicious", models: [gradient boosting on flow features, isolation forest for unlabelled], metrics: [recall, false-positive rate, pr_auc]}
+  - {name: "attack_classification", title: "Attack-type classification", task: "multiclass", target: "attack_type", models: [gradient boosting], metrics: [f1_macro]}
+  - {name: "ueba", title: "User behaviour anomaly (UEBA)", task: "anomaly", requires: [user, timestamp], models: [AutoAnomaly, peer-group baselines], metrics: [alert precision]}
+  - {name: "phishing_detection", title: "Phishing detection", task: "binary", models: [text classification on email / URL features], metrics: [recall, precision]}
+  - {name: "alert_triage", title: "Alert prioritisation", task: "binary", requires: [severity], models: [gradient boosting on analyst outcomes], metrics: [precision_at_k]}
+
+charts:
+  - {name: "events_over_time", chart: "line", x: "timestamp", y: "malicious", agg: "sum", title: "Malicious events over time"}
+  - {name: "attacks_by_type", chart: "bar", x: "attack_type", y: "malicious", agg: "count", title: "Attacks by type"}
+
+decisions:
+  - {when: "a host shows high-confidence intrusion signals", action: "isolate the endpoint and open an incident"}
+  - {when: "false positives dominate an alert rule", action: "tune or suppress the rule with an expiry and owner"}
+
+glossary:
+  - {term: "SIEM", full_form: "Security information and event management", section: "data_engineering", definition: "Platform collecting and correlating security logs."}
+  - {term: "SOC", full_form: "Security operations centre", section: "fundamentals", definition: "Team monitoring and responding to threats."}
+  - {term: "EDR", full_form: "Endpoint detection and response", section: "data_engineering", definition: "Agents recording endpoint activity for detection and response."}
+  - {term: "IOC", full_form: "Indicator of compromise", section: "data_fields", definition: "An artefact (hash, IP, domain) showing a breach."}
+  - {term: "TTP", full_form: "Tactics techniques and procedures", section: "fundamentals", definition: "How attackers operate (MITRE ATT&CK)."}
+  - {term: "MITRE ATT&CK", section: "fundamentals", definition: "Knowledge base of adversary tactics and techniques."}
+  - {term: "MTTD", full_form: "Mean time to detect", section: "kpis", definition: "Average time from compromise to detection.", kpis: [mttd_hours]}
+  - {term: "MTTR", full_form: "Mean time to respond", section: "kpis", definition: "Average time from detection to containment.", kpis: [mttr_hours]}
+  - {term: "False-positive rate", section: "evaluation_metrics", definition: "Share of benign events flagged; drives analyst fatigue."}
+  - {term: "CVE", full_form: "Common vulnerabilities and exposures", section: "data_fields", definition: "Public identifier of a vulnerability."}
+  - {term: "CVSS", full_form: "Common vulnerability scoring system", section: "data_fields", definition: "0-10 severity score of a vulnerability.", columns: [cvss]}
+  - {term: "NetFlow", section: "data_engineering", definition: "Summaries of network conversations (IPs, ports, bytes, packets)."}
+  - {term: "Brute force", section: "entities", definition: "Repeated password guessing against accounts."}
+  - {term: "Lateral movement", section: "entities", definition: "An attacker moving between hosts after initial access."}
+  - {term: "Exfiltration", section: "entities", definition: "Unauthorised transfer of data out of the network."}
+  - {term: "UEBA", full_form: "User and entity behaviour analytics", section: "machine_learning", definition: "Baselines per user and host to detect anomalies.", use_cases: [ueba]}
+  - {term: "Zero trust", section: "risk_compliance", definition: "Never trust by network location; verify every request."}
+  - {term: "ISO 27001", section: "risk_compliance", definition: "Information security management standard."}
+  - {term: "Playbook", section: "decisions", definition: "Predefined response steps for an incident type (SOAR)."}
+  - {term: "Adversarial evasion", section: "advanced", definition: "Attackers crafting inputs to fool detection models."}
+  - {term: "Log-based transformers", section: "deep_learning", definition: "Sequence models over log events for anomaly detection."}

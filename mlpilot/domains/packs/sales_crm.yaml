@@ -1,0 +1,78 @@
+name: sales_crm
+title: Sales and CRM
+version: "1.0"
+group: Commerce and business
+description: B2B and B2C sales pipelines - leads, opportunities, stages, accounts, representatives, quotas and deals.
+aliases: [sales, crm, b2b_sales, pipeline, salesforce, hubspot, deals, revenue_operations]
+
+concepts:
+  opportunity_id: {key: true, type: "id", synonyms: [opportunity, deal_id, deal, opp_id]}
+  lead_id: {type: "id", synonyms: [lead, prospect_id, contact_id]}
+  account_id: {type: "id", synonyms: [account, company_id, customer_id, client_id]}
+  rep_id: {key: true, type: "id", synonyms: [owner, owner_id, sales_rep, rep, salesperson, agent_id]}
+  stage: {key: true, type: "category", synonyms: [deal_stage, opportunity_stage, pipeline_stage, status]}
+  deal_value: {key: true, type: "numeric", synonyms: [amount, deal_amount, opportunity_amount, value, acv, contract_value, close_value]}
+  created_date: {type: "date", synonyms: [create_date, created_at, open_date, engage_date]}
+  close_date: {type: "date", synonyms: [closed_date, closed_at, expected_close]}
+  won: {type: "bool", synonyms: [is_won, closed_won, win, outcome]}
+  probability: {type: "numeric", synonyms: [win_probability, stage_probability]}
+  quota: {type: "numeric", synonyms: [target, rep_quota, sales_target]}
+  territory: {type: "category", synonyms: [region, area, segment]}
+  activities: {type: "numeric", synonyms: [calls, emails, meetings, touches, activity_count]}
+
+kpis:
+  - {name: "win_rate", title: "Win rate", formula: "share(won)", unit: "ratio", direction: "higher_is_better"}
+  - {name: "pipeline_value", title: "Pipeline value", formula: "sum(deal_value)", unit: "currency"}
+  - {name: "weighted_pipeline", title: "Weighted pipeline", formula: "sum(deal_value * probability)", unit: "currency"}
+  - {name: "average_deal_size", title: "Average deal size", formula: "mean(deal_value)", unit: "currency"}
+  - {name: "won_revenue", title: "Won revenue", formula: "sum(if_else(won, deal_value, 0))", unit: "currency", direction: "higher_is_better"}
+  - {name: "sales_cycle_days", title: "Average sales cycle (days)", formula: "mean(days_between(created_date, close_date))", unit: "days", direction: "lower_is_better"}
+  - {name: "quota_attainment", title: "Quota attainment", formula: "sum(if_else(won, deal_value, 0)) / sum(quota)", unit: "ratio", direction: "higher_is_better"}
+  - {name: "deals_per_rep", title: "Opportunities per rep", formula: "n_unique(opportunity_id) / n_unique(rep_id)", unit: "count"}
+
+rules:
+  - {name: "value_not_negative", check: "deal_value >= 0", severity: "high"}
+  - {name: "close_after_create", check: "close_date >= created_date", severity: "high"}
+  - {name: "probability_in_range", check: "probability >= 0 and probability <= 100", severity: "medium"}
+
+recipes:
+  - {name: "deal_age_days", kind: "tenure", params: {start: created_date, end: close_date}}
+  - {name: "rep_history", kind: "entity_aggregates", params: {entity: rep_id, value: deal_value, aggs: [count, mean, sum]}}
+  - {name: "account_history", kind: "entity_aggregates", params: {entity: account_id, value: deal_value, aggs: [count, sum]}}
+  - {name: "created", kind: "date_parts", params: {date: created_date}}
+
+use_cases:
+  - {name: "deal_win_prediction", title: "Deal win probability", task: "binary", target: "won", requires: [deal_value], models: [gradient boosting], metrics: [roc_auc, calibration]}
+  - {name: "lead_scoring", title: "Lead scoring", task: "binary", requires: [lead_id], models: [gradient boosting, logistic regression], metrics: [roc_auc, lift]}
+  - {name: "sales_forecasting", title: "Revenue / bookings forecast", task: "forecasting", requires: [deal_value, close_date], models: [Forecaster, pipeline-weighted models], metrics: [mape, forecast bias]}
+  - {name: "churn_prediction", title: "Account churn", task: "binary", requires: [account_id], models: [gradient boosting], metrics: [roc_auc, recall_at_k]}
+
+charts:
+  - {name: "pipeline_by_stage", chart: "funnel", x: "stage", y: "deal_value", agg: "sum", title: "Pipeline by stage"}
+  - {name: "revenue_by_rep", chart: "bar", x: "rep_id", y: "deal_value", agg: "sum", title: "Revenue by rep"}
+
+decisions:
+  - {when: "a high-value deal's win probability drops, action: escalate to the sales manager and plan an executive touch"}
+  - {when: "pipeline coverage is below 3x of the remaining quota", action: "increase prospecting before the quarter ends"}
+
+glossary:
+  - {term: "Lead", section: "entities", definition: "A potential customer who has shown interest."}
+  - {term: "MQL", full_form: "Marketing qualified lead", section: "processes", definition: "A lead judged ready for sales by marketing."}
+  - {term: "SQL", full_form: "Sales qualified lead", section: "processes", definition: "A lead accepted by sales for active pursuit."}
+  - {term: "Opportunity", section: "entities", definition: "A qualified deal with an amount and expected close date."}
+  - {term: "Pipeline", section: "fundamentals", definition: "All open opportunities by stage."}
+  - {term: "Win rate", section: "kpis", definition: "Won deals over closed deals.", kpis: [win_rate]}
+  - {term: "Pipeline coverage", section: "kpis", definition: "Pipeline value over remaining quota."}
+  - {term: "Sales velocity", section: "kpis", definition: "Deals x win rate x average deal size over cycle length."}
+  - {term: "Quota attainment", section: "kpis", definition: "Achieved bookings over quota.", kpis: [quota_attainment]}
+  - {term: "ACV", full_form: "Annual contract value", section: "financial", definition: "Average yearly value of a contract."}
+  - {term: "TCV", full_form: "Total contract value", section: "financial", definition: "Full value over the contract term."}
+  - {term: "Bookings", section: "financial", definition: "Value of contracts signed in a period."}
+  - {term: "BANT", full_form: "Budget authority need timeline", section: "processes", definition: "A lead qualification framework."}
+  - {term: "Lead scoring", section: "machine_learning", definition: "Ranking leads by conversion likelihood.", use_cases: [lead_scoring]}
+  - {term: "Stage duration", section: "feature_engineering", definition: "Days a deal spends in each stage."}
+  - {term: "Forecast category", section: "reporting", definition: "Commit, best case and pipeline buckets used in forecast calls."}
+  - {term: "Territory planning", section: "forecasting_optimization", definition: "Assigning accounts to reps to balance potential and workload."}
+  - {term: "Churn", section: "kpis", definition: "Customers or revenue lost in a period."}
+  - {term: "Account-based marketing", section: "advanced", definition: "Coordinated sales and marketing on named target accounts."}
+  - {term: "Next best action", section: "decisions", definition: "The recommended next step for a rep on a deal."}

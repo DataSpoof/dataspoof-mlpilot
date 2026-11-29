@@ -1,0 +1,79 @@
+name: telecom
+title: Telecommunications
+version: "1.0"
+group: Technology and digital businesses
+description: Mobile and fixed operators - subscribers, plans, usage (CDRs), recharges, network cells and quality.
+aliases: [telco, telecommunications, mobile_operator, isp, broadband, network_operator, cellular]
+
+concepts:
+  subscriber_id: {key: true, type: "id", synonyms: [customer_id, msisdn, phone_number, account_id, customerid, imsi]}
+  plan: {type: "category", synonyms: [tariff, package, contract, plan_type]}
+  monthly_charges: {key: true, type: "numeric", synonyms: [monthlycharges, monthly_bill, bill_amount, arpu_amount, recharge_amount]}
+  total_charges: {type: "numeric", synonyms: [totalcharges, lifetime_revenue]}
+  tenure_months: {type: "numeric", synonyms: [tenure, months_with_operator, account_age]}
+  data_gb: {type: "numeric", synonyms: [data_usage, data_volume, mb_used, gb_used]}
+  call_minutes: {type: "numeric", synonyms: [voice_minutes, minutes, total_day_minutes, mou]}
+  dropped_calls: {type: "numeric", synonyms: [call_drops, drops]}
+  total_calls: {type: "numeric", synonyms: [calls, call_count]}
+  churned: {key: true, type: "bool", synonyms: [churn, is_churned, exited, ported_out]}
+  cell_id: {type: "id", synonyms: [tower_id, site_id, cell, bts_id]}
+  signal_dbm: {type: "numeric", synonyms: [rsrp, signal_strength, rssi]}
+  latency_ms: {type: "numeric", synonyms: [latency, ping, rtt]}
+  complaints: {type: "numeric", synonyms: [service_calls, customer_service_calls, tickets]}
+  date: {type: "date", synonyms: [usage_date, bill_date, timestamp]}
+
+kpis:
+  - {name: "churn_rate", title: "Churn rate", formula: "share(churned)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "arpu", title: "ARPU", formula: "mean(monthly_charges)", unit: "currency", direction: "higher_is_better"}
+  - {name: "dropped_call_rate", title: "Dropped-call rate", formula: "sum(dropped_calls) / sum(total_calls)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "average_data", title: "Average data usage (GB)", formula: "mean(data_gb)", unit: "GB"}
+  - {name: "average_latency", title: "Average latency (ms)", formula: "mean(latency_ms)", unit: "ms", direction: "lower_is_better"}
+  - {name: "revenue_at_risk", title: "Monthly revenue of churners", formula: "sum(if_else(churned, monthly_charges, 0))", unit: "currency", direction: "lower_is_better"}
+  - {name: "subscribers", title: "Subscribers", formula: "n_unique(subscriber_id)", unit: "count"}
+
+rules:
+  - {name: "charges_not_negative", check: "monthly_charges >= 0", severity: "high"}
+  - {name: "drops_within_calls", check: "dropped_calls <= total_calls", severity: "high"}
+  - {name: "signal_plausible", check: "signal_dbm <= 0 and signal_dbm >= -150", severity: "low"}
+  - {name: "total_at_least_monthly", check: "total_charges >= monthly_charges * 0.9 or tenure_months < 1", severity: "low", message: "Lifetime charges below one month's charge"}
+
+recipes:
+  - {name: "drop_ratio", kind: "ratio", params: {numerator: dropped_calls, denominator: total_calls}}
+  - {name: "charge_per_gb", kind: "ratio", params: {numerator: monthly_charges, denominator: data_gb}}
+  - {name: "cell_quality", kind: "entity_aggregates", params: {entity: cell_id, value: dropped_calls, aggs: [mean, sum]}}
+  - {name: "usage_trend", kind: "rolling", params: {entity: subscriber_id, date: date, value: data_gb, windows: [7, 30]}}
+
+use_cases:
+  - {name: "churn_prediction", title: "Subscriber churn", task: "binary", target: "churned", models: [gradient boosting, survival], metrics: [roc_auc, recall_at_k, lift]}
+  - {name: "network_fault", title: "Network fault / cell outage prediction", task: "binary", requires: [cell_id], models: [gradient boosting on KPI time series], metrics: [recall, lead time]}
+  - {name: "traffic_forecasting", title: "Traffic forecasting", task: "forecasting", requires: [cell_id, date], models: [Forecaster, gradient boosting with lags], metrics: [mape]}
+  - {name: "next_best_offer", title: "Plan / offer recommendation", task: "recommendation", requires: [plan, subscriber_id], models: [propensity models], metrics: [conversion uplift]}
+  - {name: "fraud_detection", title: "SIM-box / usage fraud", task: "anomaly", requires: [call_minutes], models: [isolation forest], metrics: [precision_at_k]}
+
+charts:
+  - {name: "churn_by_plan", chart: "bar", x: "plan", y: "churned", agg: "mean", title: "Churn by plan"}
+  - {name: "churn_by_tenure", chart: "line", x: "tenure_months", y: "churned", agg: "mean", title: "Churn by tenure"}
+
+decisions:
+  - {when: "a high-ARPU subscriber has high churn risk", action: "retention offer (data bonus, device upgrade) before contract end"}
+  - {when: "a cell's drop rate exceeds its threshold, action: dispatch optimisation or field maintenance"}
+
+glossary:
+  - {term: "ARPU", full_form: "Average revenue per user", section: "kpis", definition: "Revenue per subscriber per month.", kpis: [arpu]}
+  - {term: "CDR", full_form: "Call detail record", section: "data_engineering", definition: "Record of each call, SMS or data session."}
+  - {term: "MSISDN", section: "entities", definition: "The subscriber's phone number."}
+  - {term: "IMSI", full_form: "International mobile subscriber identity", section: "entities", definition: "Identifier stored on the SIM."}
+  - {term: "Churn", section: "kpis", definition: "Subscribers leaving (including port-outs).", kpis: [churn_rate]}
+  - {term: "MNP", full_form: "Mobile number portability", section: "processes", definition: "Moving a number to another operator."}
+  - {term: "Prepaid", section: "fundamentals", definition: "Pay-before-use subscriptions (recharges)."}
+  - {term: "Postpaid", section: "fundamentals", definition: "Billed after use under a contract."}
+  - {term: "Dropped-call rate", section: "kpis", definition: "Calls ending abnormally over all calls.", kpis: [dropped_call_rate]}
+  - {term: "RSRP", full_form: "Reference signal received power", section: "data_fields", definition: "LTE signal strength in dBm."}
+  - {term: "QoS", full_form: "Quality of service", section: "fundamentals", definition: "Network performance guarantees (latency, throughput, loss)."}
+  - {term: "QoE", full_form: "Quality of experience", section: "fundamentals", definition: "Service quality as perceived by the user."}
+  - {term: "MOU", full_form: "Minutes of usage", section: "data_fields", definition: "Voice minutes per subscriber."}
+  - {term: "Cell site", section: "entities", definition: "A tower / base station serving an area."}
+  - {term: "SIM-box fraud", section: "risk_compliance", definition: "Routing international calls through local SIMs to avoid termination fees."}
+  - {term: "Capacity planning", section: "forecasting_optimization", definition: "Adding network capacity ahead of forecast demand."}
+  - {term: "Self-organising network", section: "advanced", definition: "Automatic configuration and optimisation of radio networks."}
+  - {term: "Lawful interception", section: "risk_compliance", definition: "Legally mandated access to communications."}

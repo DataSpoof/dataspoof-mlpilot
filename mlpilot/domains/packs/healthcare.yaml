@@ -1,0 +1,138 @@
+name: healthcare
+title: Healthcare and Hospitals
+version: "1.0"
+group: Healthcare and life sciences
+description: Hospitals and care providers - patients, encounters, admissions, diagnoses, procedures, labs, beds and billing. Operational analytics, not clinical diagnosis.
+aliases: [hospital, health, clinic, patient_care, ehr, emr, provider, care]
+
+concepts:
+  patient_id: {key: true, type: "id", synonyms: [patient, mrn, patient_no, member_id, subject_id, person_id, uhid]}
+  encounter_id: {key: true, type: "id", synonyms: [visit_id, admission_id, hadm_id, encounter, case_id, episode_id]}
+  admission_date: {key: true, type: "date", synonyms: [admit_date, admittime, admission_time, visit_date, start_date, check_in]}
+  discharge_date: {key: true, type: "date", synonyms: [dischtime, discharge_time, end_date, check_out]}
+  length_of_stay: {type: "numeric", synonyms: [los, los_days, stay_days, time_in_hospital, days_in_hospital]}
+  age: {type: "numeric", synonyms: [patient_age, age_years]}
+  gender: {type: "category", synonyms: [sex]}
+  diagnosis: {type: "category", synonyms: [diagnosis_code, icd, icd10, icd_code, primary_diagnosis, diag_1, condition]}
+  procedure: {type: "category", synonyms: [procedure_code, cpt, cpt_code, surgery]}
+  department: {type: "category", synonyms: [ward, unit, specialty, service, care_unit]}
+  admission_type: {type: "category", synonyms: [admit_type, emergency_elective, admission_source]}
+  readmitted: {key: true, type: "bool", synonyms: [readmission, readmitted_30, readmit_30d, is_readmitted, readmitted_flag]}
+  mortality: {type: "bool", synonyms: [died, death, hospital_expire_flag, expired, deceased]}
+  num_medications: {type: "numeric", synonyms: [medications, n_medications, drug_count]}
+  num_lab_procedures: {type: "numeric", synonyms: [lab_tests, n_labs, num_labs]}
+  prior_visits: {type: "numeric", synonyms: [number_inpatient, previous_admissions, prior_admissions]}
+  wait_minutes: {type: "numeric", synonyms: [wait_time, waiting_time, door_to_doctor, triage_wait]}
+  bed_id: {type: "id", synonyms: [bed, bed_no]}
+  charges: {type: "numeric", synonyms: [total_charges, bill_amount, cost, amount, claim_amount]}
+  payer: {type: "category", synonyms: [insurance, payer_code, insurer, payment_type]}
+  physician_id: {type: "id", synonyms: [doctor_id, provider_id, attending_id, consultant]}
+  no_show: {type: "bool", synonyms: [noshow, missed_appointment, no_show_flag]}
+  appointment_date: {type: "date", synonyms: [scheduled_date, appointment_time, appointment_day]}
+
+entities:
+  - {name: "patient", key: "patient_id", description: "A person receiving care (PHI - protect)"}
+  - {name: "encounter", key: "encounter_id", description: "A visit or admission with diagnoses, procedures, orders and a discharge"}
+  - {name: "provider", key: "physician_id", description: "Clinician responsible for care"}
+  - {name: "bed", key: "bed_id", description: "Capacity unit in a ward"}
+  - {name: "claim", description: "Bill sent to a payer for an encounter"}
+processes:
+  - {name: "inpatient_flow", steps: [referral / ED arrival, triage, admission, treatment, discharge planning, discharge, follow-up]}
+  - {name: "outpatient", steps: [appointment booking, check-in, consultation, orders (labs / imaging), billing]}
+  - {name: "revenue_cycle", steps: [registration, coding, charge capture, claim submission, adjudication, payment / denial management]}
+
+kpis:
+  - {name: "admissions", title: "Admissions / encounters", formula: "n_unique(encounter_id)", unit: "count"}
+  - {name: "patients", title: "Patients", formula: "n_unique(patient_id)", unit: "count"}
+  - {name: "average_los", title: "Average length of stay (days)", formula: "mean(length_of_stay)", fallbacks: ["mean(days_between(admission_date, discharge_date))"], unit: "days", direction: "lower_is_better"}
+  - {name: "readmission_rate", title: "Readmission rate", formula: "share(readmitted)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "mortality_rate", title: "In-hospital mortality rate", formula: "share(mortality)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "average_wait", title: "Average waiting time (min)", formula: "mean(wait_minutes)", unit: "minutes", direction: "lower_is_better"}
+  - {name: "no_show_rate", title: "Appointment no-show rate", formula: "share(no_show)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "average_charges", title: "Average charges per encounter", formula: "sum(charges) / n_unique(encounter_id)", unit: "currency"}
+  - {name: "revisit_patients", title: "Patients with more than one encounter", formula: "share(per(patient_id, n_unique(encounter_id)) > 1)", unit: "ratio"}
+  - {name: "average_medications", title: "Medications per encounter", formula: "mean(num_medications)", unit: "count"}
+
+rules:
+  - {name: "discharge_after_admission", check: "discharge_date >= admission_date", severity: "high", message: "Discharged before admitted"}
+  - {name: "los_not_negative", check: "length_of_stay >= 0", severity: "high"}
+  - {name: "los_plausible", check: "length_of_stay <= 365", severity: "low", message: "Stays longer than a year - long-term care or a data error"}
+  - {name: "age_plausible", check: "age >= 0 and age <= 120", severity: "high"}
+  - {name: "charges_not_negative", check: "charges >= 0", severity: "medium"}
+  - {name: "admission_not_in_future", check: "admission_date <= today()", severity: "medium"}
+  - {name: "wait_not_negative", check: "wait_minutes >= 0", severity: "medium"}
+
+recipes:
+  - {name: "los_days", kind: "formula", params: {formula: "days_between(admission_date, discharge_date)"}}
+  - {name: "admission", kind: "date_parts", params: {date: admission_date}, description: "Weekend / month effects on flow"}
+  - {name: "patient_history", kind: "entity_aggregates", params: {entity: patient_id, value: length_of_stay, aggs: [count, mean, sum]}, description: "Prior utilisation per patient (compute on history only)"}
+  - {name: "days_since_last_visit", kind: "time_since_last", params: {entity: patient_id, date: admission_date}}
+  - {name: "charges_per_day", kind: "ratio", params: {numerator: charges, denominator: length_of_stay}}
+
+use_cases:
+  - {name: "readmission_risk", title: "30-day readmission risk", task: "binary", target: "readmitted", models: [gradient boosting, logistic regression (LACE-like)], metrics: [roc_auc, recall_at_k, calibration], description: "Target discharge planning and follow-up calls"}
+  - {name: "los_prediction", title: "Length-of-stay prediction", task: "regression", target: "length_of_stay", requires: [admission_date], models: [gradient boosting], metrics: [mae, share within ±1 day]}
+  - {name: "bed_demand_forecasting", title: "Bed occupancy / admissions forecasting", task: "forecasting", requires: [admission_date], models: [Forecaster, gradient boosting with calendar features], metrics: [mape, wape]}
+  - {name: "no_show_prediction", title: "Appointment no-show prediction", task: "binary", target: "no_show", requires: [appointment_date], models: [gradient boosting], metrics: [roc_auc, recall]}
+  - {name: "ed_wait_prediction", title: "ED waiting-time prediction", task: "regression", target: "wait_minutes", models: [gradient boosting, queueing models], metrics: [mae]}
+  - {name: "claim_denial", title: "Claim denial prediction", task: "binary", requires: [charges, payer], models: [gradient boosting], metrics: [roc_auc, recovered value]}
+  - {name: "patient_segmentation", title: "Patient utilisation segments", task: "clustering", requires: [patient_id], models: [k-means on utilisation features], metrics: [silhouette]}
+
+metrics:
+  - {name: "calibration", title: "Calibration (reliability)", use: "risk scores shown to clinicians must mean what they say"}
+  - {name: "recall_at_k", title: "Recall at K", use: "care-management capacity (call the top K patients)"}
+  - {name: "subgroup_auc", title: "AUC by subgroup", use: "equity across age, sex, ethnicity and payer"}
+
+charts:
+  - {name: "admissions_trend", chart: "line", x: "admission_date", y: "encounter_id", agg: "count", title: "Admissions over time"}
+  - {name: "los_by_department", chart: "box", x: "department", y: "length_of_stay", title: "Length of stay by department"}
+  - {name: "readmission_by_diagnosis", chart: "bar", x: "diagnosis", y: "readmitted", agg: "mean", title: "Readmission rate by diagnosis"}
+
+decisions:
+  - {when: "readmission risk is in the top decile at discharge", action: "schedule a follow-up call and medication reconciliation within 72 hours"}
+  - {when: "forecast admissions exceed staffed beds", action: "open surge capacity, defer elective admissions, accelerate discharges"}
+  - {when: "no-show risk is high", action: "send reminders or overbook the slot carefully"}
+
+glossary:
+  - {term: "EHR", full_form: "Electronic health record", section: "data_engineering", definition: "The digital record of a patient's care across encounters."}
+  - {term: "HL7", full_form: "Health Level Seven", section: "data_engineering", definition: "Messaging standard for exchanging clinical data.", related: [FHIR]}
+  - {term: "FHIR", full_form: "Fast Healthcare Interoperability Resources", section: "data_engineering", definition: "Modern REST-based standard for health data exchange."}
+  - {term: "ICD-10", full_form: "International Classification of Diseases, 10th revision", section: "data_fields", definition: "Diagnosis coding system.", columns: [icd10, diagnosis_code]}
+  - {term: "CPT", full_form: "Current Procedural Terminology", section: "data_fields", definition: "Codes for medical procedures and services (US).", columns: [cpt]}
+  - {term: "DRG", full_form: "Diagnosis-related group", section: "financial", definition: "Grouping of inpatient stays used for payment."}
+  - {term: "SNOMED CT", section: "data_fields", definition: "Clinical terminology for findings, procedures and conditions."}
+  - {term: "LOINC", section: "data_fields", definition: "Codes identifying laboratory tests and observations."}
+  - {term: "MRN", full_form: "Medical record number", section: "entities", definition: "A hospital's patient identifier., columns: [mrn]"}
+  - {term: "Encounter", section: "entities", definition: "A single interaction (visit, admission) between a patient and provider."}
+  - {term: "Inpatient", section: "fundamentals", definition: "Care requiring admission and an overnight stay."}
+  - {term: "Outpatient", section: "fundamentals", definition: "Care without admission (clinic visits, day procedures)."}
+  - {term: "Triage", section: "processes", definition: "Prioritising patients by urgency on arrival."}
+  - {term: "Discharge planning", section: "processes", definition: "Preparing a patient's safe transition out of hospital."}
+  - {term: "Revenue cycle", section: "processes", definition: "Process from registration and coding to claims and payment."}
+  - {term: "ALOS", full_form: "Average length of stay", section: "kpis", definition: "Mean inpatient days per admission.", kpis: [average_los]}
+  - {term: "Readmission rate", section: "kpis", definition: "Share of discharges followed by an unplanned readmission within 30 days.", kpis: [readmission_rate]}
+  - {term: "Bed occupancy rate", section: "kpis", definition: "Occupied bed-days over available bed-days.", formula: "occupied bed-days / available bed-days"}
+  - {term: "Bed turnover", section: "kpis", definition: "Discharges per bed in a period."}
+  - {term: "Door-to-doctor time", section: "kpis", definition: "Time from ED arrival to first clinician contact."}
+  - {term: "LWBS", full_form: "Left without being seen", section: "kpis", definition: "Share of ED patients leaving before assessment."}
+  - {term: "Case mix index", section: "financial", definition: "Average DRG weight; a measure of patient complexity."}
+  - {term: "Denial rate", section: "financial", definition: "Share of claims rejected by payers."}
+  - {term: "Charlson comorbidity index", section: "feature_engineering", definition: "A score of comorbid conditions predicting mortality."}
+  - {term: "LACE index", section: "feature_engineering", definition: "Readmission score from Length of stay, Acuity, Comorbidities and ED visits."}
+  - {term: "Prior utilisation", section: "feature_engineering", definition: "Counts of past admissions, ED visits and outpatient visits."}
+  - {term: "Survival analysis", section: "statistics", definition: "Modelling time until an event (readmission, death) with censoring."}
+  - {term: "Risk adjustment", section: "statistics", definition: "Accounting for patient mix when comparing outcomes across hospitals."}
+  - {term: "Censoring", section: "statistics", definition: "Incomplete follow-up: the event hasn't been observed yet."}
+  - {term: "Clinical NLP", section: "deep_learning", definition: "Extracting information from clinical notes (problems, medications)."}
+  - {term: "Medical imaging models", section: "deep_learning", definition: "CNNs / transformers on X-ray, CT and MRI (regulated as medical devices)."}
+  - {term: "Census forecasting", section: "forecasting_optimization", definition: "Forecasting the number of inpatients per day / ward."}
+  - {term: "Staff rostering", section: "forecasting_optimization", definition: "Scheduling staff to forecast demand within labour rules."}
+  - {term: "Calibration", section: "evaluation_metrics", definition: "Agreement between predicted risk and observed rates."}
+  - {term: "Subgroup fairness", section: "evaluation_metrics", definition: "Comparable model performance across demographic groups."}
+  - {term: "HIPAA", full_form: "Health Insurance Portability and Accountability Act", section: "risk_compliance", definition: "US law protecting health information (PHI)."}
+  - {term: "PHI", full_form: "Protected health information", section: "risk_compliance", definition: "Individually identifiable health data; must be minimised and secured."}
+  - {term: "De-identification", section: "risk_compliance", definition: "Removing identifiers (Safe Harbor / expert determination) before analysis."}
+  - {term: "SaMD", full_form: "Software as a medical device", section: "risk_compliance", definition: "Software used for diagnosis or treatment; requires regulatory approval."}
+  - {term: "Clinical dashboard", section: "reporting", definition: "Ward-level view of census, acuity, waits and outcomes."}
+  - {term: "Care management", section: "decisions", definition: "Targeted follow-up for high-risk patients."}
+  - {term: "Federated learning", section: "advanced", definition: "Training across hospitals without moving patient data."}

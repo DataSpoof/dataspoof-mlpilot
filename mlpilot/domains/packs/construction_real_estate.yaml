@@ -1,0 +1,83 @@
+name: construction_real_estate
+title: Construction and Real Estate
+version: "1.0"
+group: Industrial and supply chain
+description: Construction projects (budgets, schedules, contractors, materials) and property (listings, sales, rentals, valuation, occupancy).
+aliases: [construction, real_estate, property, housing, proptech, infrastructure, realty]
+
+concepts:
+  property_id: {key: true, type: "id", synonyms: [listing_id, unit_id, house_id, flat_id, parcel_id]}
+  project_id: {type: "id", synonyms: [project, site_id, job_id]}
+  price: {key: true, type: "numeric", synonyms: [sale_price, saleprice, listing_price, value, property_value, price_usd]}
+  area_sqft: {key: true, type: "numeric", synonyms: [area, sqft, square_feet, built_up_area, carpet_area, living_area, grlivarea, floor_area]}
+  bedrooms: {type: "numeric", synonyms: [beds, bhk, rooms, bedroomabvgr]}
+  bathrooms: {type: "numeric", synonyms: [baths, fullbath]}
+  year_built: {type: "numeric", synonyms: [built_year, yearbuilt, construction_year]}
+  location: {type: "category", synonyms: [city, neighborhood, neighbourhood, locality, zipcode, district]}
+  rent: {type: "numeric", synonyms: [monthly_rent, rental_income, lease_rent]}
+  occupied: {type: "bool", synonyms: [is_occupied, leased, occupancy_flag]}
+  budget: {type: "numeric", synonyms: [planned_cost, budget_cost, estimate]}
+  actual_cost: {type: "numeric", synonyms: [cost, spent, actual_spend]}
+  planned_end: {type: "date", synonyms: [planned_completion, baseline_finish]}
+  actual_end: {type: "date", synonyms: [actual_completion, completion_date, finish_date]}
+  start_date: {type: "date", synonyms: [project_start, begin_date]}
+  contractor_id: {type: "id", synonyms: [contractor, vendor]}
+  sale_date: {type: "date", synonyms: [sold_date, transaction_date, date_sold]}
+
+kpis:
+  - {name: "median_price", title: "Median price", formula: "median(price)", unit: "currency"}
+  - {name: "price_per_sqft", title: "Price per sq ft", formula: "sum(price) / sum(area_sqft)", unit: "currency"}
+  - {name: "gross_rental_yield", title: "Gross rental yield", formula: "sum(rent * 12) / sum(price)", unit: "ratio", direction: "higher_is_better"}
+  - {name: "occupancy_rate", title: "Occupancy rate", formula: "share(occupied)", unit: "ratio", direction: "higher_is_better"}
+  - {name: "cost_variance", title: "Cost variance", formula: "(sum(actual_cost) - sum(budget)) / sum(budget)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "schedule_delay_days", title: "Average schedule delay (days)", formula: "mean(days_between(planned_end, actual_end))", unit: "days", direction: "lower_is_better"}
+  - {name: "on_time_completion", title: "On-time completion rate", formula: "share(actual_end <= planned_end)", unit: "ratio", direction: "higher_is_better"}
+
+rules:
+  - {name: "price_positive", check: "price > 0", severity: "high"}
+  - {name: "area_positive", check: "area_sqft > 0", severity: "high"}
+  - {name: "year_built_plausible", check: "year_built >= 1700 and year_built <= year(today()) + 5", severity: "medium"}
+  - {name: "end_after_start", check: "actual_end >= start_date", severity: "high"}
+
+recipes:
+  - {name: "price_per_sqft_row", kind: "ratio", params: {numerator: price, denominator: area_sqft}}
+  - {name: "property_age", kind: "formula", params: {formula: "year(today()) - year_built"}}
+  - {name: "location_price", kind: "entity_aggregates", params: {entity: location, value: price, aggs: [mean, count]}, description: "Neighbourhood price level (fit on training data)"}
+  - {name: "cost_overrun", kind: "formula", params: {formula: "(actual_cost - budget) / budget"}}
+
+use_cases:
+  - {name: "price_prediction", title: "Property price / valuation (AVM)", task: "regression", target: "price", requires: [area_sqft], models: [gradient boosting, hedonic regression], metrics: [mape, median absolute percentage error, r2]}
+  - {name: "rent_prediction", title: "Rent estimation", task: "regression", target: "rent", requires: [area_sqft], models: [gradient boosting], metrics: [mape]}
+  - {name: "project_delay", title: "Project delay prediction", task: "binary", requires: [planned_end, budget], models: [gradient boosting], metrics: [roc_auc]}
+  - {name: "cost_estimation", title: "Cost estimation", task: "regression", target: "actual_cost", requires: [budget], models: [gradient boosting], metrics: [mape]}
+  - {name: "occupancy_forecast", title: "Occupancy forecasting", task: "forecasting", requires: [occupied], models: [Forecaster], metrics: [mape]}
+
+charts:
+  - {name: "price_vs_area", chart: "scatter", x: "area_sqft", y: "price", title: "Price vs area"}
+  - {name: "price_by_location", chart: "box", x: "location", y: "price", title: "Price by location"}
+
+decisions:
+  - {when: "a project's predicted delay risk is high, action: re-sequence activities, add crews or renegotiate milestones"}
+  - {when: "a listing is priced well above its valuation", action: "advise a price revision to reduce days on market"}
+
+glossary:
+  - {term: "AVM", full_form: "Automated valuation model", section: "machine_learning", definition: "A model estimating property value from attributes and comparables.", use_cases: [price_prediction]}
+  - {term: "Comparables", section: "statistics", definition: "Recently sold similar properties used to value a property (comps)."}
+  - {term: "Hedonic pricing", section: "statistics", definition: "Price explained by property characteristics."}
+  - {term: "Cap rate", full_form: "Capitalisation rate", section: "financial", definition: "Net operating income over property value."}
+  - {term: "NOI", full_form: "Net operating income", section: "financial", definition: "Rental income minus operating expenses."}
+  - {term: "Gross rental yield", section: "kpis", definition: "Annual rent over price.", kpis: [gross_rental_yield]}
+  - {term: "Occupancy rate", section: "kpis", definition: "Share of units leased.", kpis: [occupancy_rate]}
+  - {term: "Carpet area", section: "data_fields", definition: "Usable floor area inside walls (India)."}
+  - {term: "BOQ", full_form: "Bill of quantities", section: "entities", definition: "Itemised list of materials and works with quantities."}
+  - {term: "EVM", full_form: "Earned value management", section: "forecasting_optimization", definition: "Tracking cost and schedule performance (CPI, SPI)."}
+  - {term: "CPI", full_form: "Cost performance index", section: "kpis", definition: "Earned value over actual cost."}
+  - {term: "SPI", full_form: "Schedule performance index", section: "kpis", definition: "Earned value over planned value."}
+  - {term: "Critical path", section: "forecasting_optimization", definition: "The longest chain of dependent tasks fixing the project duration."}
+  - {term: "Change order", section: "processes", definition: "An approved change to scope, cost or schedule."}
+  - {term: "Retention money", section: "financial", definition: "Part of payments held until defects liability ends."}
+  - {term: "RERA", full_form: "Real Estate Regulatory Authority", section: "risk_compliance", definition: "Indian regulator for property developments."}
+  - {term: "BIM", full_form: "Building information modelling", section: "data_engineering", definition: "Digital 3D model of a building with its components."}
+  - {term: "Days on market", section: "kpis", definition: "Days from listing to sale."}
+  - {term: "Site progress monitoring", section: "deep_learning", definition: "Drone and camera imagery analysed to track construction progress."}
+  - {term: "Digital twin of a building", section: "advanced", definition: "Live model of a building's systems for operations and energy."}

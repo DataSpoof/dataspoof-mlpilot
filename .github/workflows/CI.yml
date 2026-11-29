@@ -130,8 +130,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install mypy polars numpy pandas
+      - run: python -m pip install mypy polars numpy pandas pyyaml
       - run: python -m mypy
+      # generated artefacts must match their sources
+      - run: python scripts/gen_packages.py --check            # packages/* from mlpilot/packages.py
+      - run: python scripts/normalize_domain_packs.py --check  # no unquoted commas in domain packs
 
   security:
     name: security audit

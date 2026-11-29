@@ -1,0 +1,81 @@
+name: pharmaceuticals
+title: Pharmaceuticals and Diagnostics
+version: "1.0"
+group: Healthcare and life sciences
+description: Drug manufacturing, laboratories and clinical trials - batches, assays, samples, test results, subjects and adverse events.
+aliases: [pharma, diagnostics, life_sciences, biotech, clinical_trials, laboratory, lab, lims]
+
+concepts:
+  batch_id: {key: true, type: "id", synonyms: [batch, lot, lot_number, batch_no]}
+  sample_id: {key: true, type: "id", synonyms: [sample, specimen_id, accession_id, test_id]}
+  subject_id: {type: "id", synonyms: [patient_id, participant_id, usubjid]}
+  site_id: {type: "id", synonyms: [site, centre, lab_id]}
+  assay: {type: "category", synonyms: [test, test_name, analyte, parameter]}
+  result_value: {key: true, type: "numeric", synonyms: [result, value, measurement, concentration, assay_value]}
+  lower_spec: {type: "numeric", synonyms: [lsl, lower_limit, spec_min]}
+  upper_spec: {type: "numeric", synonyms: [usl, upper_limit, spec_max]}
+  batch_yield: {key: true, type: "numeric", synonyms: [yield, yield_pct, output_pct]}
+  dose_mg: {type: "numeric", synonyms: [dose, dosage, dose_level]}
+  adverse_event: {type: "bool", synonyms: [ae, ae_flag, adverse, sae]}
+  arm: {type: "category", synonyms: [treatment_arm, group, cohort]}
+  enrolled_date: {type: "date", synonyms: [enrollment_date, randomization_date]}
+  received_date: {type: "date", synonyms: [collection_date, sample_date]}
+  reported_date: {type: "date", synonyms: [result_date, release_date]}
+  out_of_spec: {type: "bool", synonyms: [oos, fail, failed]}
+
+kpis:
+  - {name: "oos_rate", title: "Out-of-specification rate", formula: "share(out_of_spec)", fallbacks: ["share(result_value < lower_spec or result_value > upper_spec)"], unit: "ratio", direction: "lower_is_better"}
+  - {name: "average_yield", title: "Average batch yield", formula: "mean(batch_yield)", unit: "percent", direction: "higher_is_better"}
+  - {name: "turnaround_days", title: "Lab turnaround time (days)", formula: "mean(days_between(received_date, reported_date))", unit: "days", direction: "lower_is_better"}
+  - {name: "ae_rate", title: "Adverse-event rate", formula: "share(adverse_event)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "subjects", title: "Subjects enrolled", formula: "n_unique(subject_id)", unit: "count"}
+  - {name: "batches", title: "Batches", formula: "n_unique(batch_id)", unit: "count"}
+
+rules:
+  - {name: "spec_limits_ordered", check: "lower_spec <= upper_spec", severity: "high"}
+  - {name: "report_after_receipt", check: "reported_date >= received_date", severity: "high"}
+  - {name: "yield_in_range", check: "batch_yield >= 0 and batch_yield <= 110", severity: "medium"}
+  - {name: "dose_not_negative", check: "dose_mg >= 0", severity: "high"}
+
+recipes:
+  - {name: "spec_margin", kind: "formula", params: {formula: "if_else(result_value - lower_spec < upper_spec - result_value, result_value - lower_spec, upper_spec - result_value)"}, description: "Distance to the nearest specification limit (negative when out of spec)"}
+  - {name: "batch_results", kind: "entity_aggregates", params: {entity: batch_id, value: result_value, aggs: [mean, std, min, max]}}
+  - {name: "turnaround", kind: "tenure", params: {start: received_date, end: reported_date}}
+
+use_cases:
+  - {name: "batch_quality", title: "Batch failure / OOS prediction", task: "binary", target: "out_of_spec", requires: [batch_id], models: [gradient boosting on process parameters], metrics: [recall, roc_auc]}
+  - {name: "yield_prediction", title: "Batch yield prediction", task: "regression", target: "batch_yield", models: [gradient boosting, PLS], metrics: [rmse, r2]}
+  - {name: "lab_anomaly", title: "Laboratory result anomalies", task: "anomaly", requires: [result_value, assay], models: [isolation forest, control charts], metrics: [precision_at_k]}
+  - {name: "trial_recruitment", title: "Trial recruitment forecasting", task: "forecasting", requires: [enrolled_date, site_id], models: [Poisson-gamma recruitment models, Forecaster], metrics: [mape]}
+  - {name: "adverse_event_prediction", title: "Adverse-event risk", task: "binary", target: "adverse_event", requires: [dose_mg], models: [logistic regression, gradient boosting], metrics: [roc_auc, calibration]}
+
+charts:
+  - {name: "results_trend", chart: "line", x: "reported_date", y: "result_value", agg: "mean", title: "Results over time (control chart)"}
+  - {name: "yield_by_batch", chart: "bar", x: "batch_id", y: "batch_yield", title: "Yield by batch"}
+
+decisions:
+  - {when: "a result is out of specification", action: "open an OOS investigation (phase I lab error check, then phase II) before batch release"}
+  - {when: "a site's recruitment trails forecast, action: add sites or adjust eligibility communication"}
+
+glossary:
+  - {term: "GMP", full_form: "Good manufacturing practice", section: "risk_compliance", definition: "Regulations for manufacturing quality of medicines."}
+  - {term: "GLP", full_form: "Good laboratory practice", section: "risk_compliance", definition: "Quality system for non-clinical laboratory studies."}
+  - {term: "GCP", full_form: "Good clinical practice", section: "risk_compliance", definition: "Ethical and scientific standard for clinical trials."}
+  - {term: "21 CFR Part 11", section: "risk_compliance", definition: "FDA rules for electronic records and signatures (audit trails)."}
+  - {term: "ALCOA+", section: "risk_compliance", definition: "Data integrity principles - attributable, legible, contemporaneous, original, accurate and more."}
+  - {term: "OOS", full_form: "Out of specification", section: "kpis", definition: "A result outside the approved specification.", kpis: [oos_rate]}
+  - {term: "OOT", full_form: "Out of trend", section: "statistics", definition: "A result within spec but unusual versus the trend."}
+  - {term: "Batch record", section: "entities", definition: "Documented history of a batch's manufacture."}
+  - {term: "CPP", full_form: "Critical process parameter", section: "data_fields", definition: "A process parameter affecting a critical quality attribute."}
+  - {term: "CQA", full_form: "Critical quality attribute", section: "data_fields", definition: "A property that must be within limits for product quality."}
+  - {term: "LIMS", full_form: "Laboratory information management system", section: "data_engineering", definition: "System managing samples, tests and results."}
+  - {term: "CDISC", section: "data_engineering", definition: "Clinical data standards (SDTM, ADaM)."}
+  - {term: "SDTM", full_form: "Study data tabulation model", section: "data_engineering", definition: "Standard structure for submitted clinical trial data."}
+  - {term: "Randomisation", section: "processes", definition: "Assigning subjects to arms by chance."}
+  - {term: "Pharmacovigilance", section: "processes", definition: "Monitoring and evaluating adverse drug reactions."}
+  - {term: "Adverse event", section: "entities", definition: "Any untoward medical occurrence in a subject.", kpis: [ae_rate]}
+  - {term: "Bioequivalence", section: "statistics", definition: "Equivalent rate and extent of absorption between two formulations."}
+  - {term: "PK / PD", full_form: "Pharmacokinetics / pharmacodynamics", section: "statistics", definition: "What the body does to a drug / what the drug does to the body."}
+  - {term: "Turnaround time", section: "kpis", definition: "Days from sample receipt to reported result.", kpis: [turnaround_days]}
+  - {term: "QbD", full_form: "Quality by design", section: "advanced", definition: "Designing processes from knowledge of CPP-CQA relationships."}
+  - {term: "Molecular property prediction", section: "deep_learning", definition: "Graph neural networks predicting properties of candidate molecules."}

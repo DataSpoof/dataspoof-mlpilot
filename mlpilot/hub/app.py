@@ -828,6 +828,14 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
         lines = [json.dumps(_jsonable(e), default=str) for e in session.scalars(q.order_by(AuditEntry.id))]
         return PlainTextResponse("\n".join(lines) + "\n", media_type="application/x-ndjson")
 
+    # ── Command Center: projects, datasets, studio, workflows, AutoPilot, deployments, governance ──
+    from types import SimpleNamespace
+
+    from .platform import add_platform_routes
+    add_platform_routes(app, SimpleNamespace(
+        db=db, current_user=current_user, workspace=workspace, authorize=authorize, ip=ip, meter=meter, store=store,
+        Session=Session, jsonable=_jsonable, check_gates=check_gates, version_row=version_row,
+        check_quota=check_quota, max_bytes=max_bytes))
     return app
 
 

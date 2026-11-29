@@ -1,0 +1,71 @@
+name: education
+title: Education and EdTech
+version: "1.0"
+group: Other industries
+description: Schools, universities and online learning - students, courses, enrolments, attendance, assessments and engagement.
+aliases: [edtech, school, university, learning, lms, students, e_learning, mooc]
+
+concepts:
+  student_id: {key: true, type: "id", synonyms: [learner_id, student, user_id, pupil_id, roll_no]}
+  course_id: {key: true, type: "id", synonyms: [course, subject, module, class_id]}
+  score: {key: true, type: "numeric", synonyms: [grade, marks, exam_score, final_score, gpa, percentage, test_score]}
+  attendance_rate: {type: "numeric", synonyms: [attendance, attendance_pct, presence]}
+  enrol_date: {type: "date", synonyms: [enrollment_date, registration_date, start_date]}
+  completed: {type: "bool", synonyms: [completion, is_completed, passed_course, certified]}
+  dropped_out: {type: "bool", synonyms: [dropout, dropped, withdrawn, attrition]}
+  passed: {type: "bool", synonyms: [pass, result, pass_fail]}
+  study_hours: {type: "numeric", synonyms: [time_spent, hours, minutes_watched, engagement_time]}
+  logins: {type: "numeric", synonyms: [sessions, visits, active_days]}
+  assignments_submitted: {type: "numeric", synonyms: [submissions, assignments]}
+  teacher_id: {type: "id", synonyms: [instructor_id, faculty_id, tutor]}
+  fee: {type: "numeric", synonyms: [tuition, fees, price]}
+
+kpis:
+  - {name: "pass_rate", title: "Pass rate", formula: "share(passed)", unit: "ratio", direction: "higher_is_better"}
+  - {name: "completion_rate", title: "Course completion rate", formula: "share(completed)", unit: "ratio", direction: "higher_is_better"}
+  - {name: "dropout_rate", title: "Dropout rate", formula: "share(dropped_out)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "average_score", title: "Average score", formula: "mean(score)", unit: "score"}
+  - {name: "average_attendance", title: "Average attendance", formula: "mean(attendance_rate)", unit: "ratio"}
+  - {name: "students", title: "Students", formula: "n_unique(student_id)", unit: "count"}
+  - {name: "average_study_hours", title: "Average study time", formula: "mean(study_hours)", unit: "hours"}
+
+rules:
+  - {name: "score_not_negative", check: "score >= 0", severity: "high"}
+  - {name: "attendance_in_range", check: "attendance_rate >= 0 and attendance_rate <= 100", severity: "medium"}
+  - {name: "completed_not_dropped", check: "not (completed and dropped_out)", severity: "medium", message: "A student marked both completed and dropped out"}
+
+recipes:
+  - {name: "student_history", kind: "entity_aggregates", params: {entity: student_id, value: score, aggs: [mean, std, count]}}
+  - {name: "course_difficulty", kind: "entity_aggregates", params: {entity: course_id, value: score, aggs: [mean]}}
+  - {name: "submissions_per_login", kind: "ratio", params: {numerator: assignments_submitted, denominator: logins}}
+
+use_cases:
+  - {name: "dropout_prediction", title: "Dropout / at-risk student prediction", task: "binary", target: "dropped_out", requires: [student_id], models: [gradient boosting, logistic regression], metrics: [recall, roc_auc]}
+  - {name: "performance_prediction", title: "Student performance prediction", task: "regression", target: "score", models: [gradient boosting], metrics: [rmse, mae]}
+  - {name: "course_recommendation", title: "Course recommendation", task: "recommendation", requires: [student_id, course_id], models: [collaborative filtering], metrics: [precision_at_k]}
+  - {name: "enrolment_forecasting", title: "Enrolment forecasting", task: "forecasting", requires: [enrol_date], models: [Forecaster], metrics: [mape]}
+
+charts:
+  - {name: "scores_by_course", chart: "box", x: "course_id", y: "score", title: "Scores by course"}
+  - {name: "attendance_vs_score", chart: "scatter", x: "attendance_rate", y: "score", title: "Attendance vs score"}
+
+decisions:
+  - {when: "a student's dropout risk rises in the first weeks, action: mentor outreach and study support"}
+  - {when: "a course's pass rate falls below peers, action: review content, assessments and teaching support"}
+
+glossary:
+  - {term: "LMS", full_form: "Learning management system", section: "data_engineering", definition: "Platform delivering courses and tracking learner activity."}
+  - {term: "xAPI", section: "data_engineering", definition: "Standard for recording learning experiences as statements."}
+  - {term: "Learning outcome", section: "fundamentals", definition: "What a learner should know or do after a course."}
+  - {term: "Formative assessment", section: "processes", definition: "Ongoing checks that guide learning."}
+  - {term: "Summative assessment", section: "processes", definition: "Final evaluation of learning (exams)."}
+  - {term: "Retention rate", section: "kpis", definition: "Share of students continuing to the next term."}
+  - {term: "Completion rate", section: "kpis", definition: "Share of enrolled learners who finish.", kpis: [completion_rate]}
+  - {term: "Dropout rate", section: "kpis", definition: "Share of students who leave before finishing.", kpis: [dropout_rate]}
+  - {term: "GPA", full_form: "Grade point average", section: "data_fields", definition: "Average of grade points."}
+  - {term: "Learning analytics", section: "machine_learning", definition: "Using learner data to improve learning and support."}
+  - {term: "Knowledge tracing", section: "advanced", definition: "Modelling a learner's mastery of skills over time."}
+  - {term: "Item response theory", section: "statistics", definition: "Models question difficulty and learner ability together."}
+  - {term: "Adaptive learning", section: "advanced", definition: "Content that adjusts to each learner."}
+  - {term: "FERPA", full_form: "Family Educational Rights and Privacy Act", section: "risk_compliance", definition: "US law protecting student records."}
+  - {term: "Early-warning system", section: "decisions", definition: "Flags students at risk for timely intervention."}

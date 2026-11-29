@@ -24,13 +24,15 @@ Every public class and function in `mlpilot`, generated from the source code's d
 | [Monitoring & incidents](monitoring.md) | 31 | Monitoring (module 9): data & prediction drift, accuracy decay, alerts, retraining triggers. |
 | [Operations: backups, labeling, supply chain](operations.md) | 14 | Backup, restore and disaster-recovery drills for everything MLPilot keeps on disk. |
 | [Insights & reporting](insights.md) | 6 | Insights & reporting (module 10): plain-English findings and executive reports. |
-| [Hub (platform server)](hub.md) | 48 | MLPilot Hub: the multi-user platform (server + client). |
+| [Hub (platform server)](hub.md) | 65 | MLPilot Hub: the multi-user platform (server + client). |
 | [Secrets & model signing](secrets_security.md) | 11 | Secrets from a secret manager instead of plain environment variables or config files. |
 | [Lineage](lineage.md) | 5 | Data lineage with OpenLineage: which data went into which job, and what it produced. |
 | [Forecasting](forecast.md) | 5 | Time-series forecasting: multi-step horizons, many series at once, backtests, intervals. |
 | [Causal inference & uplift](causal.md) | 4 | Causal effects and uplift: what a treatment (discount, campaign, feature) actually *causes*. |
 | [Anomaly detection](anomaly.md) | 1 | Unsupervised anomaly detection with explanations. |
-| [Image & audio data](media.md) | 19 | Image and audio data: quality audits, consistent preprocessing, and features for AutoML. |
+| [Image, audio & video data](media.md) | 26 | Image and audio data: quality audits, consistent preprocessing, and features for AutoML. |
+| [Modality engines & capability packages](engines.md) | 30 | Modality engines: one contract for tabular, text, image, audio, video and multimodal data. |
+| [Domain intelligence](domains.md) | 24 | Domain intelligence: industry knowledge MLPilot applies to your data. |
 | [Weather, faces & plates](vision.md) | 34 | Robustness benchmark for image models: weather, low light, blur, noise and covered faces. |
 | [Scale-out & SQL pushdown](scale.md) | 6 | Scaling out: transform files of any size, score on Spark / Ray / Dask, and push cleaning pipelines down into the warehouse as SQL. |
 | [Integrations](integrations.md) | 38 | Integrations with the rest of the data stack. |

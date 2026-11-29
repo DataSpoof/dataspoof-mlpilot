@@ -1,0 +1,71 @@
+name: media
+title: Media and Entertainment
+version: "1.0"
+group: Other industries
+description: Streaming, publishing, gaming and broadcasting - users, content, views, watch time, subscriptions and ads.
+aliases: [streaming, entertainment, ott, publishing, gaming, news, music, video_streaming, broadcast]
+
+concepts:
+  user_id: {key: true, type: "id", synonyms: [viewer_id, subscriber_id, player_id, reader_id, account_id]}
+  content_id: {key: true, type: "id", synonyms: [title_id, video_id, show_id, article_id, track_id, game_id, item_id]}
+  genre: {type: "category", synonyms: [category, content_type, section]}
+  watch_minutes: {key: true, type: "numeric", synonyms: [watch_time, minutes_watched, play_time, duration_watched, session_minutes, listening_minutes]}
+  content_minutes: {type: "numeric", synonyms: [runtime, length, content_duration]}
+  views: {type: "numeric", synonyms: [plays, streams, impressions, page_views]}
+  rating: {type: "numeric", synonyms: [score, user_rating, stars, like]}
+  date: {type: "date", synonyms: [event_date, timestamp, watch_date, publish_date]}
+  subscribed: {type: "bool", synonyms: [is_subscriber, premium, paid]}
+  churned: {type: "bool", synonyms: [cancelled, churn]}
+  ad_revenue: {type: "numeric", synonyms: [ad_income, revenue]}
+  device: {type: "category", synonyms: [platform, device_type]}
+  completed: {type: "bool", synonyms: [finished, completion]}
+
+kpis:
+  - {name: "total_watch_hours", title: "Total watch hours", formula: "sum(watch_minutes) / 60", unit: "hours", direction: "higher_is_better"}
+  - {name: "watch_time_per_user", title: "Watch minutes per user", formula: "sum(watch_minutes) / n_unique(user_id)", unit: "minutes", direction: "higher_is_better"}
+  - {name: "completion_rate", title: "Completion rate", formula: "share(completed)", fallbacks: ["mean(watch_minutes / content_minutes)"], unit: "ratio", direction: "higher_is_better"}
+  - {name: "active_users", title: "Active users", formula: "n_unique(user_id)", unit: "count"}
+  - {name: "churn_rate", title: "Subscriber churn", formula: "share(churned)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "average_rating", title: "Average rating", formula: "mean(rating)", unit: "score"}
+  - {name: "arpu_ads", title: "Ad revenue per user", formula: "sum(ad_revenue) / n_unique(user_id)", unit: "currency"}
+
+rules:
+  - {name: "watch_not_negative", check: "watch_minutes >= 0", severity: "high"}
+  - {name: "watch_within_runtime", check: "watch_minutes <= content_minutes * 3", severity: "low", message: "Watched far longer than the content (re-watches or a logging bug)"}
+
+recipes:
+  - {name: "user_engagement", kind: "entity_aggregates", params: {entity: user_id, value: watch_minutes, aggs: [sum, mean, count]}}
+  - {name: "content_popularity", kind: "entity_aggregates", params: {entity: content_id, value: watch_minutes, aggs: [sum, count]}}
+  - {name: "watch_share", kind: "ratio", params: {numerator: watch_minutes, denominator: content_minutes}}
+  - {name: "user_rolling_watch", kind: "rolling", params: {entity: user_id, date: date, value: watch_minutes, windows: [7, 30]}}
+
+use_cases:
+  - {name: "recommendation", title: "Content recommendation", task: "recommendation", requires: [user_id, content_id], models: [collaborative filtering, two-tower models], metrics: [ndcg, precision_at_k, coverage]}
+  - {name: "churn_prediction", title: "Subscriber churn", task: "binary", target: "churned", requires: [user_id], models: [gradient boosting], metrics: [roc_auc, recall_at_k]}
+  - {name: "content_performance", title: "Content performance forecasting", task: "regression", target: "views", models: [gradient boosting on metadata], metrics: [mape]}
+  - {name: "content_classification", title: "Content tagging / moderation", task: "multiclass", models: [text / image / video classifiers], metrics: [f1_macro]}
+
+charts:
+  - {name: "watch_by_genre", chart: "bar", x: "genre", y: "watch_minutes", agg: "sum", title: "Watch time by genre"}
+  - {name: "engagement_trend", chart: "line", x: "date", y: "watch_minutes", agg: "sum", title: "Watch time over time"}
+
+decisions:
+  - {when: "a subscriber's engagement drops for two weeks, action: personalised re-engagement with recommendations"}
+  - {when: "a title's completion rate is far below its genre, action: review the opening minutes and its artwork / promotion"}
+
+glossary:
+  - {term: "DAU / MAU", full_form: "Daily and monthly active users", section: "kpis", definition: "Users active in a day / month; ratio measures stickiness."}
+  - {term: "Watch time", section: "kpis", definition: "Total minutes viewed.", kpis: [total_watch_hours]}
+  - {term: "Completion rate", section: "kpis", definition: "Share of starts watched to the end.", kpis: [completion_rate]}
+  - {term: "SVOD", full_form: "Subscription video on demand", section: "fundamentals", definition: "Paid streaming subscription model."}
+  - {term: "AVOD", full_form: "Advertising video on demand", section: "fundamentals", definition: "Free streaming funded by ads."}
+  - {term: "eCPM", full_form: "Effective cost per mille", section: "financial", definition: "Ad revenue per thousand impressions."}
+  - {term: "Catalogue", section: "entities", definition: "All content available to users."}
+  - {term: "Cold start", section: "machine_learning", definition: "Recommending new titles or to new users without history."}
+  - {term: "NDCG", full_form: "Normalised discounted cumulative gain", section: "evaluation_metrics", definition: "Ranking quality weighting top positions more."}
+  - {term: "Content metadata", section: "data_fields", definition: "Genre, cast, language, runtime and tags."}
+  - {term: "Release windowing", section: "decisions", definition: "Timing releases across theatres, streaming and TV."}
+  - {term: "Rights management", section: "risk_compliance", definition: "Tracking licences by territory and period."}
+  - {term: "Content moderation", section: "risk_compliance", definition: "Detecting harmful or policy-violating content."}
+  - {term: "Session", section: "data_engineering", definition: "A continuous period of activity by a user."}
+  - {term: "Multimodal content understanding", section: "deep_learning", definition: "Models over video, audio and subtitles for tagging and search."}

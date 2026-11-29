@@ -1,0 +1,72 @@
+name: government
+title: Government and Public Sector
+version: "1.0"
+group: Other industries
+description: Public services, tax, benefits, permits and citizen requests - applications, cases, payments, inspections and service levels.
+aliases: [public_sector, gov, govtech, municipal, tax, citizen_services, welfare, smart_city]
+
+concepts:
+  case_id: {key: true, type: "id", synonyms: [application_id, request_id, ticket_id, complaint_id, file_no]}
+  citizen_id: {type: "id", synonyms: [applicant_id, taxpayer_id, beneficiary_id, person_id, pan]}
+  department: {key: true, type: "category", synonyms: [agency, ministry, office, service]}
+  request_type: {type: "category", synonyms: [service_type, category, scheme, complaint_type]}
+  submitted_date: {key: true, type: "date", synonyms: [application_date, created_date, filed_date, request_date]}
+  closed_date: {type: "date", synonyms: [resolved_date, disposal_date, completion_date]}
+  sla_days: {type: "numeric", synonyms: [target_days, service_standard]}
+  amount: {type: "numeric", synonyms: [tax_amount, benefit_amount, payment, grant_amount, fine]}
+  declared_income: {type: "numeric", synonyms: [income, reported_income]}
+  approved: {type: "bool", synonyms: [granted, sanctioned, accepted]}
+  fraud_flag: {type: "bool", synonyms: [irregular, suspicious, audit_flag]}
+  region: {type: "category", synonyms: [district, ward, state, municipality]}
+  satisfaction: {type: "numeric", synonyms: [rating, feedback_score]}
+
+kpis:
+  - {name: "cases", title: "Cases / applications", formula: "n_unique(case_id)", unit: "count"}
+  - {name: "average_resolution_days", title: "Average resolution time (days)", formula: "mean(days_between(submitted_date, closed_date))", unit: "days", direction: "lower_is_better"}
+  - {name: "within_sla", title: "Resolved within service standard", formula: "share(days_between(submitted_date, closed_date) <= sla_days)", unit: "ratio", direction: "higher_is_better"}
+  - {name: "approval_rate", title: "Approval rate", formula: "share(approved)", unit: "ratio"}
+  - {name: "backlog_share", title: "Open cases", formula: "share(is_null(closed_date))", unit: "ratio", direction: "lower_is_better"}
+  - {name: "average_satisfaction", title: "Citizen satisfaction", formula: "mean(satisfaction)", unit: "score", direction: "higher_is_better"}
+  - {name: "total_amount", title: "Total amount (tax / benefits)", formula: "sum(amount)", unit: "currency"}
+
+rules:
+  - {name: "closed_after_submitted", check: "closed_date >= submitted_date", severity: "high"}
+  - {name: "amount_not_negative", check: "amount >= 0", severity: "medium"}
+  - {name: "sla_positive", check: "sla_days > 0", severity: "low"}
+
+recipes:
+  - {name: "resolution_days", kind: "formula", params: {formula: "days_between(submitted_date, closed_date)"}}
+  - {name: "submitted", kind: "date_parts", params: {date: submitted_date}}
+  - {name: "citizen_history", kind: "entity_aggregates", params: {entity: citizen_id, value: amount, aggs: [count, sum]}}
+  - {name: "department_load", kind: "entity_aggregates", params: {entity: department, value: amount, aggs: [count]}}
+
+use_cases:
+  - {name: "fraud_detection", title: "Tax / benefit fraud detection", task: "binary", target: "fraud_flag", models: [gradient boosting, anomaly detection, network analysis], metrics: [precision_at_k, recovered amount]}
+  - {name: "demand_forecasting", title: "Service demand forecasting", task: "forecasting", requires: [submitted_date], models: [Forecaster], metrics: [mape]}
+  - {name: "sla_risk", title: "SLA breach prediction", task: "binary", requires: [submitted_date, sla_days], models: [gradient boosting], metrics: [recall]}
+  - {name: "request_routing", title: "Request classification / routing", task: "multiclass", target: "request_type", models: [text classification], metrics: [f1_macro]}
+  - {name: "resource_allocation", title: "Resource allocation", task: "optimization", requires: [department, region], models: [forecast + optimisation], metrics: [backlog, cost]}
+
+charts:
+  - {name: "cases_by_department", chart: "bar", x: "department", y: "case_id", agg: "count", title: "Cases by department"}
+  - {name: "cases_trend", chart: "line", x: "submitted_date", y: "case_id", agg: "count", title: "Cases over time"}
+
+decisions:
+  - {when: "forecast demand exceeds staff capacity for a service", action: "redeploy staff or extend digital self-service"}
+  - {when: "a case's SLA-breach risk is high, action: prioritise it in the queue"}
+
+glossary:
+  - {term: "G2C", full_form: "Government to citizen", section: "fundamentals", definition: "Services delivered by government to citizens."}
+  - {term: "Service standard", section: "kpis", definition: "Committed time to deliver a public service (citizen charter)."}
+  - {term: "Backlog", section: "kpis", definition: "Open cases not yet resolved.", kpis: [backlog_share]}
+  - {term: "DBT", full_form: "Direct benefit transfer", section: "processes", definition: "Paying subsidies directly into beneficiaries' accounts (India)."}
+  - {term: "Grievance redressal", section: "processes", definition: "Handling citizen complaints to resolution."}
+  - {term: "Open data", section: "data_engineering", definition: "Government data published for public reuse."}
+  - {term: "Record linkage", section: "data_engineering", definition: "Matching the same person or entity across registers."}
+  - {term: "Tax gap", section: "financial", definition: "Difference between tax owed and tax collected."}
+  - {term: "Leakage", section: "risk_compliance", definition: "Benefits paid to ineligible recipients."}
+  - {term: "Algorithmic accountability", section: "risk_compliance", definition: "Transparency, fairness and appeal for automated public decisions."}
+  - {term: "Right to information", section: "risk_compliance", definition: "Citizens' legal right to request government information."}
+  - {term: "Performance dashboard", section: "reporting", definition: "Public view of service levels and outcomes."}
+  - {term: "Targeting", section: "decisions", definition: "Choosing who receives a programme or an inspection."}
+  - {term: "Policy simulation", section: "advanced", definition: "Microsimulation of the effect of policy changes on populations."}

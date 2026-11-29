@@ -1,0 +1,82 @@
+name: marketing
+title: Marketing and Advertising
+version: "1.0"
+group: Commerce and business
+description: Campaigns, channels, ad spend, impressions, clicks, leads and conversions - acquisition and performance marketing.
+aliases: [advertising, ads, adtech, digital_marketing, performance_marketing, growth, campaigns, martech]
+
+concepts:
+  campaign_id: {key: true, type: "id", synonyms: [campaign, campaign_name, ad_group, adset_id, ad_id, creative_id]}
+  channel: {key: true, type: "category", synonyms: [source, medium, platform, utm_source, utm_medium, network, publisher]}
+  date: {type: "date", synonyms: [day, report_date, event_date, timestamp]}
+  impressions: {key: true, type: "numeric", synonyms: [impr, views, reach, ad_impressions]}
+  clicks: {key: true, type: "numeric", synonyms: [link_clicks, click_count]}
+  spend: {key: true, type: "numeric", synonyms: [cost, ad_spend, amount_spent, budget_spent, media_cost]}
+  conversions: {key: true, type: "numeric", synonyms: [conversion, purchases, signups, leads, orders, results, acquisitions]}
+  revenue: {type: "numeric", synonyms: [conversion_value, sales, purchase_value, attributed_revenue]}
+  user_id: {type: "id", synonyms: [visitor_id, customer_id, lead_id, cookie_id, device_id]}
+  converted: {type: "bool", synonyms: [is_converted, conversion_flag, purchased, responded]}
+  segment: {type: "category", synonyms: [audience, persona, cohort, target_group]}
+  treatment: {type: "bool", synonyms: [treated, exposed, test_group, variant]}
+
+kpis:
+  - {name: "ctr", title: "Click-through rate (CTR)", formula: "sum(clicks) / sum(impressions)", unit: "ratio", direction: "higher_is_better"}
+  - {name: "cpc", title: "Cost per click (CPC)", formula: "sum(spend) / sum(clicks)", unit: "currency", direction: "lower_is_better"}
+  - {name: "cpm", title: "Cost per thousand impressions (CPM)", formula: "sum(spend) / sum(impressions) * 1000", unit: "currency", direction: "lower_is_better"}
+  - {name: "conversion_rate", title: "Conversion rate", formula: "sum(conversions) / sum(clicks)", fallbacks: ["share(converted)"], unit: "ratio", direction: "higher_is_better"}
+  - {name: "cpa", title: "Cost per acquisition (CPA / CAC)", formula: "sum(spend) / sum(conversions)", unit: "currency", direction: "lower_is_better"}
+  - {name: "roas", title: "Return on ad spend (ROAS)", formula: "sum(revenue) / sum(spend)", unit: "ratio", direction: "higher_is_better"}
+  - {name: "total_spend", title: "Total spend", formula: "sum(spend)", unit: "currency"}
+  - {name: "marketing_roi", title: "Marketing ROI", formula: "(sum(revenue) - sum(spend)) / sum(spend)", unit: "ratio", direction: "higher_is_better"}
+
+rules:
+  - {name: "clicks_within_impressions", check: "clicks <= impressions", severity: "high", message: "More clicks than impressions"}
+  - {name: "conversions_within_clicks", check: "conversions <= clicks * 1.5", severity: "low", message: "Conversions far above clicks - view-through or attribution double counting"}
+  - {name: "spend_not_negative", check: "spend >= 0", severity: "high"}
+
+recipes:
+  - {name: "ctr_row", kind: "ratio", params: {numerator: clicks, denominator: impressions}}
+  - {name: "cpc_row", kind: "ratio", params: {numerator: spend, denominator: clicks}}
+  - {name: "campaign_rolling_spend", kind: "rolling", params: {entity: campaign_id, date: date, value: spend, windows: [7, 28]}}
+  - {name: "report_date", kind: "date_parts", params: {date: date}}
+
+use_cases:
+  - {name: "conversion_prediction", title: "Conversion / response propensity", task: "binary", target: "converted", models: [gradient boosting, logistic regression], metrics: [roc_auc, lift, recall_at_k]}
+  - {name: "uplift_modelling", title: "Uplift (incremental response)", task: "uplift", target: "converted", requires: [treatment], models: [UpliftModel two-model / T-learner], metrics: [qini, auuc]}
+  - {name: "marketing_mix", title: "Marketing mix modelling", task: "regression", target: "revenue", requires: [spend, channel, date], models: [Bayesian MMM with adstock and saturation, ridge], metrics: [mape, roi per channel]}
+  - {name: "budget_allocation", title: "Budget allocation", task: "optimization", requires: [spend, conversions, channel], models: [response curves + constrained optimisation], metrics: [incremental conversions]}
+  - {name: "audience_segmentation", title: "Audience segmentation", task: "clustering", requires: [user_id], models: [k-means, gaussian mixture], metrics: [silhouette]}
+
+charts:
+  - {name: "spend_by_channel", chart: "bar", x: "channel", y: "spend", agg: "sum", title: "Spend by channel"}
+  - {name: "roas_trend", chart: "line", x: "date", y: "revenue", agg: "sum", title: "Attributed revenue over time"}
+
+decisions:
+  - {when: "a campaign's CPA exceeds the target for several days, action: pause or re-target; move budget to campaigns below target"}
+  - {when: "uplift is near zero for a segment", action: "stop targeting it - the customers would convert anyway"}
+
+glossary:
+  - {term: "CTR", full_form: "Click-through rate", section: "kpis", definition: "Clicks divided by impressions.", kpis: [ctr]}
+  - {term: "CPC", full_form: "Cost per click", section: "kpis", definition: "Spend divided by clicks.", kpis: [cpc]}
+  - {term: "CPM", full_form: "Cost per mille", section: "kpis", definition: "Cost per thousand impressions.", kpis: [cpm]}
+  - {term: "CPA", full_form: "Cost per acquisition", section: "kpis", definition: "Spend per conversion.", kpis: [cpa]}
+  - {term: "CAC", full_form: "Customer acquisition cost", section: "kpis", definition: "Total sales and marketing cost per new customer."}
+  - {term: "ROAS", full_form: "Return on ad spend", section: "kpis", definition: "Attributed revenue per unit of ad spend.", kpis: [roas]}
+  - {term: "Attribution", section: "fundamentals", definition: "Assigning credit for a conversion to the touchpoints that led to it."}
+  - {term: "Last-click attribution", section: "statistics", definition: "All credit to the last touchpoint before conversion."}
+  - {term: "Multi-touch attribution", section: "statistics", definition: "Credit split across touchpoints (linear, time decay, data-driven)."}
+  - {term: "Funnel", section: "processes", definition: "Stages from awareness to consideration, conversion and retention."}
+  - {term: "UTM parameters", section: "data_fields", definition: "URL tags (source, medium, campaign) identifying traffic origin."}
+  - {term: "Impression", section: "data_fields", definition: "One display of an ad."}
+  - {term: "Lookalike audience", section: "machine_learning", definition: "Prospects similar to existing high-value customers."}
+  - {term: "Propensity model", section: "machine_learning", definition: "Predicts the likelihood of a response."}
+  - {term: "Uplift modelling", section: "machine_learning", definition: "Predicts the incremental effect of a treatment per person.", use_cases: [uplift_modelling]}
+  - {term: "Adstock", section: "feature_engineering", definition: "Carry-over effect of advertising into later periods."}
+  - {term: "Saturation curve", section: "feature_engineering", definition: "Diminishing returns of spend in a channel."}
+  - {term: "MMM", full_form: "Marketing mix modelling", section: "forecasting_optimization", definition: "Regression of sales on marketing inputs to measure channel ROI.", use_cases: [marketing_mix]}
+  - {term: "A/B test", section: "statistics", definition: "Randomised experiment comparing variants."}
+  - {term: "Incrementality", section: "statistics", definition: "Conversions caused by marketing over a holdout baseline."}
+  - {term: "Qini curve", section: "evaluation_metrics", definition: "Cumulative incremental responses when targeting by predicted uplift."}
+  - {term: "Consent management", section: "risk_compliance", definition: "Recording user consent for tracking and marketing (GDPR, ePrivacy)."}
+  - {term: "Brand lift", section: "reporting", definition: "Survey-measured change in awareness or intent due to a campaign."}
+  - {term: "Programmatic advertising", section: "advanced", definition: "Automated real-time bidding for ad impressions."}

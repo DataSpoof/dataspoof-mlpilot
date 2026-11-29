@@ -88,10 +88,13 @@ nav:
       - Monitoring: guide/monitoring.md
       - Insights & reporting: guide/insights.md
       - Hub (platform server): guide/hub.md
+      - Command Center: guide/command-center.md
       - Forecasting: guide/forecasting.md
       - Causal & uplift: guide/causal.md
       - Anomaly detection: guide/anomaly.md
       - Integrations & scale: guide/integrations.md
+      - Modality engines & modular install: guide/engines.md
+      - Domain intelligence: guide/domain-intelligence.md
       - Image & audio data: guide/media.md
       - Weather, faces & plates: guide/vision.md
       - Statistical testing: guide/stats.md
@@ -125,7 +128,9 @@ nav:
       - Scale: reference/scale.md
       - Model signing: reference/security.md
       - Integrations: reference/integrations.md
-      - Image & audio: reference/media.md
+      - Image, audio & video: reference/media.md
+      - Modality engines: reference/engines.md
+      - Domain intelligence: reference/domains.md
       - Quantization & compression: reference/compression.md
       - Statistical testing: reference/stats.md
       - Data versioning: reference/versioning.md
@@ -144,6 +149,7 @@ nav:
   - Project:
       - Changelog: changelog.md
       - Versioning & support: policies.md
+      - Verified feature matrix: feature-matrix.md
       - Enterprise gap audit: enterprise-gap-audit.md
       - Security: security.md
       - Contributing: contributing.md

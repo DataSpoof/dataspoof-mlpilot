@@ -12,10 +12,10 @@
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Rust engine](https://img.shields.io/badge/engine-Rust-B7410E?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Polars](https://img.shields.io/badge/dataframes-Polars-CD792C?logo=polars&logoColor=white)](https://pola.rs/)
-[![Tests](https://img.shields.io/badge/tests-570%20passing-2ea44f)](#%EF%B8%8F-building--contributing)
+[![Tests](https://img.shields.io/badge/tests-651%20passing-2ea44f)](#%EF%B8%8F-building--contributing)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2ea44f)](#-license)
 
-**[What's new](#-whats-new-in-230)** ·
+**[What's new](#-whats-new-in-240)** ·
 **[Install](#-installation)** ·
 **[Quick start](#-quick-start)** ·
 **[Docs](#-documentation)** ·
@@ -34,11 +34,33 @@ handles the heavy computation, and every stage shares one `fit` / `transform` / 
 
 > **AutomatedCleaning is now MLPilot.** Install `dataspoof-mlpilot` and `import mlpilot`. Existing code and saved models keep working: see [Moving from AutomatedCleaning](#moving-from-automatedcleaning).
 
-> **2.3.1** is a bug-fix release from a test sweep of every public function: the interactive
-> `clean_data()` flow, the currency / type / outlier helpers, several `mlpilot.steps` functions and
-> Polars 2 compatibility. See the [changelog](CHANGELOG.md).
+## ✨ What's new in 2.4.0
 
-## ✨ What's new in 2.3.0
+- **Install only what you need** ([guide](docs/guide/engines.md)): `pip install dataspoof-mlpilot-vision`
+  (or `-text`, `-audio`, `-video`, `-tabular`, `-multimodal`, `-serving`, `-hub` …) installs the lean core
+  plus exactly that capability's dependencies; `mlpilot engines` shows what is installed.
+- **One engine contract for every data type:** `TabularPipeline`, `TextPipeline`, `VisionPipeline`,
+  `AudioPipeline`, `VideoPipeline` and `MultimodalPipeline` (or `auto_pipeline`) audit, featurise, train,
+  evaluate and return the same result: metrics, quality report, reproducibility manifest, log, lineage.
+  Other packages add engines through the `mlpilot.engines` entry point.
+- **Video** (`mlpilot.media.video`): decoding, quality audits (frozen, dark, duplicate clips …), scene
+  cuts, optical-flow motion, frame extraction and clip features.
+- **Multimodal fusion:** one table of values, text and image / audio / video paths; rows missing a
+  modality keep the others; *modality importance* shows what each one contributes.
+- **Domain intelligence for 25 industries** ([guide](docs/guide/domain-intelligence.md)): detect the
+  industry, map columns to business concepts (asking when unsure), compute 208 KPIs, check 106 business
+  rules, add 114 feature recipes, recommend use cases, and look up 749 glossary terms
+  (`mlpilot define RevPAR`). Goals that name an industry get a `domain_analysis` step and rule gate.
+- **The Command Center** ([guide](docs/guide/command-center.md)): the Hub's web UI now has twelve
+  screens - Dashboard, AutoPilot, Projects, Data Studio, Datasets (versions, impact analysis), Workflow
+  Builder, Experiments, Model Registry, Deployments (canary / shadow / blue-green, rollback), Monitoring
+  (root causes), Governance (policy engine, risk) and Settings.
+- **Seven master notebooks** - one per data type plus autonomous ML - in [`examples/`](examples/).
+- **Fixed:** AutoML on free-text columns embedded nothing for new rows (rare-category grouping turned
+  every unseen sentence into "Other"); see the [changelog](CHANGELOG.md) and the
+  [verified feature matrix](docs/feature-matrix.md).
+
+### In 2.3.0
 
 - **Autonomous execution engine** ([guide](docs/guide/enterprise-operations.md)):
   - describe the goal in YAML or plain English;
@@ -225,6 +247,7 @@ Read lane 1 left to right, lane 2 right to left, and so on: the flow snakes down
 
 27. [Quantization & compression](#%EF%B8%8F-27--quantization--compression)
 28. [Autonomous engine & enterprise operations](#-28--autonomous-engine--enterprise-operations)
+29. [Engines, domains & the Command Center](#-29--engines-domains--the-command-center)
 
 Also: [Installation](#-installation) · [Documentation](#-documentation) · [Why Rust + Python?](#-why-rust--python) ·
 [Requirements](#-requirements) · [Building & contributing](#%EF%B8%8F-building--contributing) ·
@@ -1759,6 +1782,35 @@ mlpilot sbom --out sbom.cdx.json
 
 Details: [Autonomous engine & operations guide](docs/guide/enterprise-operations.md) ·
 [enterprise gap audit](docs/enterprise-gap-audit.md) (what is built, what is still missing).
+
+<p align="right"><a href="#top">back to top ↑</a></p>
+
+---
+
+## 🧩 29 · Engines, domains & the Command Center
+
+```python
+import mlpilot as ac
+
+res = ac.VideoPipeline().fit("clips/")                     # one sub-folder per class
+res = ac.MultimodalPipeline("fraud").fit(claims_df)         # values + notes + photo paths
+print(res.summary(), res.extras["modality_importance"])
+
+rep = ac.domains.analyze(sales_df)                          # industry, KPIs, rule violations, use cases
+print(rep.summary())
+ac.domains.define("OEE")
+```
+
+```bash
+pip install dataspoof-mlpilot-vision      # only what images need
+mlpilot engines                           # installed engines and how to add the rest
+mlpilot domain-report sales.csv --out report.md
+mlpilot hub serve                         # the Command Center at http://127.0.0.1:8080
+```
+
+Guides: [engines & modular install](docs/guide/engines.md) ·
+[domain intelligence](docs/guide/domain-intelligence.md) · [Command Center](docs/guide/command-center.md) ·
+[notebooks](examples/) · [verified feature matrix](docs/feature-matrix.md)
 
 <p align="right"><a href="#top">back to top ↑</a></p>
 

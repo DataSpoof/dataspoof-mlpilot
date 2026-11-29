@@ -1,0 +1,77 @@
+name: hospitality
+title: Hospitality and Travel
+version: "1.0"
+group: Other industries
+description: Hotels, airlines and travel - bookings, rooms, rates, occupancy, cancellations, guests and reviews.
+aliases: [hotel, hotels, travel, tourism, airline, ota, bookings, resorts]
+
+concepts:
+  booking_id: {key: true, type: "id", synonyms: [reservation_id, booking, pnr, confirmation_no]}
+  guest_id: {type: "id", synonyms: [customer_id, guest, traveller_id]}
+  hotel_id: {type: "id", synonyms: [hotel, property, property_id]}
+  room_type: {type: "category", synonyms: [room, reserved_room_type, room_category, cabin_class]}
+  checkin_date: {key: true, type: "date", synonyms: [arrival_date, check_in, stay_date, departure_date_flight]}
+  checkout_date: {type: "date", synonyms: [departure_date, check_out]}
+  booking_date: {type: "date", synonyms: [created_at, reservation_date]}
+  lead_time_days: {type: "numeric", synonyms: [lead_time, booking_window]}
+  nights: {type: "numeric", synonyms: [stay_nights, length_of_stay, los]}
+  adr: {key: true, type: "numeric", synonyms: [average_daily_rate, rate, room_rate, price_per_night, fare]}
+  revenue: {type: "numeric", synonyms: [room_revenue, total_revenue, amount]}
+  rooms_available: {type: "numeric", synonyms: [available_rooms, capacity, seats_available]}
+  rooms_sold: {type: "numeric", synonyms: [occupied_rooms, rooms_booked, seats_sold]}
+  cancelled: {key: true, type: "bool", synonyms: [is_canceled, is_cancelled, cancellation, canceled]}
+  channel: {type: "category", synonyms: [distribution_channel, market_segment, source]}
+  review_score: {type: "numeric", synonyms: [rating, review, satisfaction]}
+  adults: {type: "numeric", synonyms: [guests, pax]}
+
+kpis:
+  - {name: "occupancy", title: "Occupancy rate", formula: "sum(rooms_sold) / sum(rooms_available)", unit: "ratio", direction: "higher_is_better"}
+  - {name: "adr", title: "ADR (average daily rate)", formula: "mean(adr)", fallbacks: ["sum(revenue) / sum(nights)"], unit: "currency", direction: "higher_is_better"}
+  - {name: "revpar", title: "RevPAR", formula: "sum(revenue) / sum(rooms_available)", unit: "currency", direction: "higher_is_better"}
+  - {name: "cancellation_rate", title: "Cancellation rate", formula: "share(cancelled)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "average_lead_time", title: "Average booking lead time (days)", formula: "mean(lead_time_days)", fallbacks: ["mean(days_between(booking_date, checkin_date))"], unit: "days"}
+  - {name: "average_stay", title: "Average length of stay", formula: "mean(nights)", fallbacks: ["mean(days_between(checkin_date, checkout_date))"], unit: "nights"}
+  - {name: "average_review", title: "Average review score", formula: "mean(review_score)", unit: "score", direction: "higher_is_better"}
+
+rules:
+  - {name: "checkout_after_checkin", check: "checkout_date >= checkin_date", severity: "high"}
+  - {name: "rate_not_negative", check: "adr >= 0", severity: "high"}
+  - {name: "sold_within_available", check: "rooms_sold <= rooms_available", severity: "medium", message: "Overbooking above capacity"}
+  - {name: "booking_before_arrival", check: "booking_date <= checkin_date", severity: "high"}
+
+recipes:
+  - {name: "stay_nights", kind: "formula", params: {formula: "days_between(checkin_date, checkout_date)"}}
+  - {name: "booking_window", kind: "tenure", params: {start: booking_date, end: checkin_date}}
+  - {name: "arrival", kind: "date_parts", params: {date: checkin_date}}
+  - {name: "guest_history", kind: "entity_aggregates", params: {entity: guest_id, value: revenue, aggs: [count, sum]}}
+
+use_cases:
+  - {name: "cancellation_prediction", title: "Cancellation prediction", task: "binary", target: "cancelled", requires: [lead_time_days], models: [gradient boosting], metrics: [roc_auc, precision, recall]}
+  - {name: "demand_forecasting", title: "Occupancy / demand forecasting", task: "forecasting", requires: [checkin_date], models: [Forecaster, pickup models], metrics: [mape]}
+  - {name: "dynamic_pricing", title: "Dynamic pricing", task: "regression", target: "adr", models: [demand curves + optimisation], metrics: [RevPAR uplift]}
+  - {name: "review_sentiment", title: "Review sentiment", task: "classification", models: [text classification], metrics: [f1_macro]}
+
+charts:
+  - {name: "occupancy_trend", chart: "line", x: "checkin_date", y: "rooms_sold", agg: "sum", title: "Rooms sold over time"}
+  - {name: "adr_by_channel", chart: "bar", x: "channel", y: "adr", agg: "mean", title: "ADR by channel"}
+
+decisions:
+  - {when: "predicted cancellations on a date are high", action: "overbook within the policy or require deposits for risky segments"}
+  - {when: "pickup for a future date trails forecast", action: "open promotional rates or extra channels"}
+
+glossary:
+  - {term: "ADR", full_form: "Average daily rate", section: "kpis", definition: "Room revenue over rooms sold.", kpis: [adr]}
+  - {term: "RevPAR", full_form: "Revenue per available room", section: "kpis", definition: "Room revenue over rooms available (ADR x occupancy).", kpis: [revpar]}
+  - {term: "Occupancy", section: "kpis", definition: "Rooms sold over rooms available.", kpis: [occupancy]}
+  - {term: "GOPPAR", full_form: "Gross operating profit per available room", section: "financial", definition: "Profitability per available room."}
+  - {term: "Pickup", section: "forecasting_optimization", definition: "Bookings added for a future date over a time window."}
+  - {term: "Booking curve", section: "statistics", definition: "How bookings accumulate before arrival."}
+  - {term: "Revenue management", section: "fundamentals", definition: "Selling the right room to the right guest at the right price and time."}
+  - {term: "Overbooking", section: "decisions", definition: "Selling more than capacity to offset cancellations and no-shows."}
+  - {term: "OTA", full_form: "Online travel agency", section: "entities", definition: "Third-party booking site (Booking.com, Expedia)."}
+  - {term: "PMS", full_form: "Property management system", section: "data_engineering", definition: "Hotel system for reservations, rooms and billing."}
+  - {term: "No-show", section: "data_fields", definition: "A guest who doesn't arrive and doesn't cancel."}
+  - {term: "Length of stay", section: "data_fields", definition: "Nights per booking."}
+  - {term: "Rate parity", section: "risk_compliance", definition: "Same price across channels (often contractual)."}
+  - {term: "Load factor (airlines)", section: "kpis", definition: "Passenger-km over seat-km."}
+  - {term: "Yield management", section: "advanced", definition: "Airline price and capacity optimisation by fare class."}

@@ -1,12 +1,13 @@
-# Image & audio data: API reference
+# Image, audio & video data: API reference
 
-Generated from the source docstrings. For a task-oriented introduction, read the [Image & audio data guide](../guide/media.md).
+Generated from the source docstrings. For a task-oriented introduction, read the [Image, audio & video data guide](../guide/media.md).
 
 **On this page:**
 
 - [`mlpilot.media`](#mlpilotmedia)
 - [`mlpilot.media.audio`](#mlpilotmediaaudio): `read_audio`, `resample`, `load_audio`, `scan_audio`, `audio_quality_report`, `AudioPreprocessor`, `mel_filterbank`, `spectral_features`, `audio_features`
 - [`mlpilot.media.image`](#mlpilotmediaimage): `open_image`, `dhash`, `sharpness`, `scan_images`, `MediaIssue`, `MediaQualityReport`, `image_quality_report`, `ImagePreprocessor`, `image_features`, `augment`
+- [`mlpilot.media.video`](#mlpilotmediavideo): `read_frames`, `detect_scenes`, `motion_features`, `scan_videos`, `video_quality_report`, `video_features`, `extract_frames`
 
 ---
 
@@ -27,6 +28,8 @@ Image and audio data: quality audits, consistent preprocessing, and features for
   `plate_report`; needs `[ocr]`)
 * benchmark: re-score any image model under every condition and severity
   (`condition_benchmark`, `condition_augment`)
+* video: `scan_videos`, `video_quality_report`, `read_frames`, `detect_scenes`,
+  `motion_features`, `video_features`, `extract_frames` (needs `[video]`)
 * audio:  `scan_audio`, `audio_quality_report`, `AudioPreprocessor`, `audio_features`,
   `load_audio` (WAV built in; other formats need `[audio]`)
 
@@ -342,3 +345,95 @@ def augment(image, *, seed: int=0, flip: bool=True, max_rotate: float=15.0, crop
 ```
 
 One reproducible random augmentation of a PIL image (same seed -> same result).
+
+---
+
+## `mlpilot.media.video`
+
+<sub>Source: [`mlpilot/media/video.py`](https://github.com/DataSpoof/dataspoof-mlpilot/blob/main/mlpilot/media/video.py)</sub>
+
+Video data: audit a folder of videos, sample frames, find scene cuts, measure motion, and turn
+each clip into features the tabular AutoML can learn from (no GPU or deep-learning dependency).
+
+Needs OpenCV and Pillow: `pip install "dataspoof-mlpilot[video]"`.
+
+* `scan_videos("clips/**/*.mp4")`        one row per file: resolution, fps, frames, duration,
+  codec, size, hashes, readable or not
+* `video_quality_report(scan)`           unreadable / empty / too short / low-resolution files,
+  mixed frame rates, exact and near-duplicate clips,
+  dark, blurry and frozen videos, label imbalance
+* `read_frames(path, n=8)`               decoded RGB frames (uniform, every N seconds, or one
+  per scene) with their timestamps
+* `detect_scenes(path)`                  shot boundaries from colour-histogram changes
+* `motion_features(frames)`              optical-flow motion statistics and direction histogram
+* `video_features(paths)`                per-clip features (frame appearance aggregated over time,
+  motion, scene rate, duration) -> a DataFrame for AutoML
+* `extract_frames(path, "frames/")`      write sampled frames as JPEG files for the image tools
+
+### `read_frames()`
+
+```python
+def read_frames(path, *, n: int | None=8, every_seconds: float | None=None, method: str='uniform', max_frames: int=64, size: int | None=None) -> list
+```
+
+Decoded RGB frames `[(timestamp_seconds, array HxWx3 uint8)]`.
+
+`method="uniform"` takes `n` evenly spaced frames, `every_seconds` one frame per interval,
+`method="scene"` the first frame of every detected scene. `size` resizes the longer side.
+
+### `detect_scenes()`
+
+```python
+def detect_scenes(path, *, threshold: float=0.45, sample_fps: float=6.0, min_scene_s: float=0.5) -> list
+```
+
+Shot boundaries `[{"time_s", "frame", "score"}]`: a cut is where the HSV histogram of
+consecutive sampled frames changes by more than `threshold` (Bhattacharyya distance, 0..1).
+
+### `motion_features()`
+
+```python
+def motion_features(frames, *, side: int=96) -> dict
+```
+
+Dense optical-flow (Farneback) statistics over consecutive frames: mean / std / max motion
+(pixels per frame at `side` resolution), the share of moving pixels, frame-difference energy and
+an 8-bin motion-direction histogram. `frames`: arrays or `(t, array)` pairs from `read_frames`.
+
+### `scan_videos()`
+
+```python
+def scan_videos(source, *, labels: dict | None=None, label_from_folder: bool=False, sample: int=8) -> pl.DataFrame
+```
+
+Inspect every video (files that can't be decoded are kept, with `error` set).
+
+Besides container properties it samples `sample` frames for brightness, sharpness, a
+perceptual hash of the clip and the share of near-identical consecutive frames (frozen video).
+
+### `video_quality_report()`
+
+```python
+def video_quality_report(scan: pl.DataFrame, *, min_duration: float=1.0, min_side: int=64, dark: float=20, blur_ratio: float=0.1, frozen_share: float=0.95, near_duplicate_bits: int=10) -> MediaQualityReport
+```
+
+Problems that hurt video models, from a `scan_videos` result.
+
+### `video_features()`
+
+```python
+def video_features(source, *, n_frames: int=8, size: int=64, scenes: bool=True) -> pl.DataFrame
+```
+
+One row of features per clip (`path` + numeric columns) for `AutoML`: appearance statistics
+of `n_frames` sampled frames (mean and spread over time), optical-flow motion, scene-cut rate,
+duration, frame rate and resolution. Unreadable files are skipped with a warning.
+
+### `extract_frames()`
+
+```python
+def extract_frames(path, out_dir, *, every_seconds: float | None=1.0, n: int | None=None, method: str='uniform', quality: int=90) -> list
+```
+
+Write sampled frames as `<video stem>_<seconds>.jpg` into `out_dir` and return their paths,
+so the image tools (quality audit, conditions, faces, plates, image_features) work on video.

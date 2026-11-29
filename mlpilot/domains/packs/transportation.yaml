@@ -1,0 +1,149 @@
+name: transportation
+title: Transportation and Logistics
+version: "1.0"
+group: Industrial and supply chain
+description: Fleets, trips, shipments and deliveries - vehicles, drivers, routes, fuel, GPS and delivery performance.
+aliases: [logistics, fleet, trucking, delivery, last_mile, courier, freight, shipping, mobility, transport]
+
+concepts:
+  shipment_id: {key: true, type: "id", synonyms: [consignment_id, awb, tracking_id, tracking_number, order_id, delivery_id, parcel_id, lr_no]}
+  trip_id: {type: "id", synonyms: [trip, journey_id, route_run_id, tour_id]}
+  vehicle_id: {key: true, type: "id", synonyms: [vehicle, truck_id, fleet_id, registration, vehicle_no, van_id]}
+  driver_id: {type: "id", synonyms: [driver, courier_id, rider_id, operator_id]}
+  route_id: {type: "id", synonyms: [route, lane, lane_id, corridor]}
+  origin: {type: "category", synonyms: [source, pickup_location, from_city, origin_city, pickup_city, from_hub]}
+  destination: {type: "category", synonyms: [dest, drop_location, to_city, destination_city, delivery_city, to_hub]}
+  distance_km: {key: true, type: "numeric", synonyms: [distance, km, kms, trip_distance, distance_travelled, miles]}
+  duration_min: {type: "numeric", synonyms: [duration, trip_duration, travel_time, transit_time, delivery_time]}
+  planned_delivery: {type: "date", synonyms: [promised_date, eta, expected_delivery, sla_date, due_date]}
+  actual_delivery: {key: true, type: "date", synonyms: [delivered_at, delivery_date, actual_arrival, pod_date]}
+  pickup_time: {type: "date", synonyms: [dispatch_time, departure_time, pickup_date, start_time, shipped_at]}
+  fuel_litres: {type: "numeric", synonyms: [fuel, fuel_consumed, fuel_used, diesel_litres]}
+  fuel_cost: {type: "numeric", synonyms: [fuel_amount, fuel_expense]}
+  trip_cost: {type: "numeric", synonyms: [cost, freight_cost, transport_cost, total_cost]}
+  revenue: {type: "numeric", synonyms: [freight_revenue, charges, amount, fare]}
+  load_kg: {type: "numeric", synonyms: [weight, weight_kg, payload, load, cargo_weight, tonnage]}
+  capacity_kg: {type: "numeric", synonyms: [vehicle_capacity, max_load, capacity]}
+  on_time: {type: "bool", synonyms: [on_time_flag, delivered_on_time, otd, late_flag_inverse]}
+  delayed: {type: "bool", synonyms: [late, is_late, delay_flag, delayed_flag]}
+  status: {type: "category", synonyms: [delivery_status, shipment_status, trip_status]}
+  latitude: {type: "numeric", synonyms: [lat, gps_lat]}
+  longitude: {type: "numeric", synonyms: [lon, lng, long, gps_lon]}
+  speed_kmh: {type: "numeric", synonyms: [speed, avg_speed, gps_speed]}
+  stops: {type: "numeric", synonyms: [num_stops, stop_count, drops]}
+  weather: {type: "category", synonyms: [weather_condition, conditions]}
+  empty_km: {type: "numeric", synonyms: [dead_km, empty_miles, deadhead]}
+
+entities:
+  - {name: "shipment", key: "shipment_id", description: "Goods moved from origin to destination for a customer"}
+  - {name: "trip", key: "trip_id", description: "One vehicle run covering one or more stops"}
+  - {name: "vehicle", key: "vehicle_id", description: "Truck, van or bike with capacity, fuel type and maintenance history"}
+  - {name: "driver", key: "driver_id", description: "Person operating the vehicle; hours-of-service limits apply"}
+  - {name: "route", key: "route_id", description: "Planned path or lane between locations"}
+processes:
+  - {name: "order_to_delivery", steps: [booking, planning / load building, dispatch, pickup, line haul, hub sortation, last mile, proof of delivery]}
+  - {name: "fleet_maintenance", steps: [inspection, service schedule, repair, return to fleet]}
+
+kpis:
+  - {name: "on_time_delivery", title: "On-time delivery rate", formula: "share(on_time)", fallbacks: ["share(actual_delivery <= planned_delivery)", "1 - share(delayed)"], unit: "ratio", direction: "higher_is_better"}
+  - {name: "average_delay_hours", title: "Average delay (hours, late shipments)", formula: "mean(if_else(actual_delivery > planned_delivery, days_between(planned_delivery, actual_delivery) * 24, None))", unit: "hours", direction: "lower_is_better"}
+  - {name: "total_distance", title: "Total distance", formula: "sum(distance_km)", unit: "km"}
+  - {name: "fuel_efficiency", title: "Fuel efficiency", formula: "sum(distance_km) / sum(fuel_litres)", unit: "km/L", direction: "higher_is_better"}
+  - {name: "cost_per_km", title: "Cost per km", formula: "sum(trip_cost) / sum(distance_km)", fallbacks: ["sum(fuel_cost) / sum(distance_km)"], unit: "currency/km", direction: "lower_is_better"}
+  - {name: "revenue_per_km", title: "Revenue per km", formula: "sum(revenue) / sum(distance_km)", unit: "currency/km", direction: "higher_is_better"}
+  - {name: "load_factor", title: "Load factor", formula: "sum(load_kg) / sum(capacity_kg)", unit: "ratio", direction: "higher_is_better"}
+  - {name: "empty_mile_ratio", title: "Empty-mile ratio", formula: "sum(empty_km) / sum(distance_km)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "average_speed", title: "Average speed", formula: "sum(distance_km) / (sum(duration_min) / 60)", fallbacks: ["mean(speed_kmh)"], unit: "km/h"}
+  - {name: "shipments", title: "Shipments", formula: "n_unique(shipment_id)", unit: "count"}
+  - {name: "shipments_per_vehicle", title: "Shipments per vehicle", formula: "n_unique(shipment_id) / n_unique(vehicle_id)", unit: "count", direction: "higher_is_better"}
+  - {name: "stops_per_trip", title: "Stops per trip", formula: "mean(stops)", unit: "count"}
+  - {name: "margin_per_trip", title: "Average margin per record", formula: "mean(revenue - trip_cost)", unit: "currency", direction: "higher_is_better"}
+
+rules:
+  - {name: "distance_positive", check: "distance_km > 0", severity: "high"}
+  - {name: "distance_plausible", check: "distance_km < 5000", severity: "low", message: "Trips longer than 5000 km - check units (m vs km)"}
+  - {name: "delivery_after_pickup", check: "actual_delivery >= pickup_time", severity: "high", message: "Delivered before it was picked up"}
+  - {name: "load_within_capacity", check: "load_kg <= capacity_kg * 1.1", severity: "medium", message: "Overloaded vehicle (or wrong units)"}
+  - {name: "speed_plausible", check: "speed_kmh >= 0 and speed_kmh <= 160", severity: "low", message: "GPS speed outside a plausible range"}
+  - {name: "coordinates_valid", check: "latitude >= -90 and latitude <= 90 and longitude >= -180 and longitude <= 180", severity: "medium"}
+  - {name: "fuel_positive", check: "fuel_litres >= 0", severity: "medium"}
+
+recipes:
+  - {name: "km_per_litre", kind: "ratio", params: {numerator: distance_km, denominator: fuel_litres}}
+  - {name: "load_utilisation", kind: "ratio", params: {numerator: load_kg, denominator: capacity_kg}}
+  - {name: "avg_speed", kind: "formula", params: {formula: "distance_km / (duration_min / 60)"}}
+  - {name: "delay_hours", kind: "formula", params: {formula: "days_between(planned_delivery, actual_delivery) * 24"}, description: "Positive when late"}
+  - {name: "pickup", kind: "date_parts", params: {date: pickup_time}}
+  - {name: "driver_history", kind: "entity_aggregates", params: {entity: driver_id, value: duration_min, aggs: [mean, std, count]}}
+  - {name: "route_history", kind: "entity_aggregates", params: {entity: route_id, value: duration_min, aggs: [mean, std, count]}, description: "Typical duration per route (ETA baseline)"}
+  - {name: "vehicle_rolling_fuel", kind: "rolling", params: {entity: vehicle_id, date: pickup_time, value: fuel_litres, windows: [5, 20]}}
+
+use_cases:
+  - {name: "eta_prediction", title: "ETA / transit-time prediction", task: "regression", target: "duration_min", requires: [distance_km], models: [gradient boosting with route and time features], metrics: [mae, p90 absolute error, share within ±15 min]}
+  - {name: "delay_prediction", title: "Late-delivery risk", task: "binary", target: "delayed", requires: [distance_km], models: [gradient boosting], metrics: [roc_auc, recall, precision], description: "Flag shipments at risk to re-plan or inform customers"}
+  - {name: "fuel_forecasting", title: "Fuel consumption prediction", task: "regression", target: "fuel_litres", requires: [distance_km], models: [gradient boosting], metrics: [rmse, mape]}
+  - {name: "route_optimisation", title: "Route optimisation (VRP)", task: "optimization", requires: [latitude, longitude], models: [OR-Tools VRP, heuristics], metrics: [total distance, on-time rate, vehicles used]}
+  - {name: "demand_forecasting", title: "Shipment volume forecasting", task: "forecasting", requires: [shipment_id, pickup_time], models: [Forecaster, gradient boosting with lags], metrics: [wape, mape]}
+  - {name: "fleet_maintenance", title: "Vehicle breakdown prediction", task: "binary", requires: [vehicle_id, distance_km], models: [gradient boosting, survival], metrics: [recall, pr_auc]}
+  - {name: "driver_risk", title: "Driver risk scoring", task: "anomaly", requires: [driver_id, speed_kmh], models: [isolation forest, peer z-scores], metrics: [precision_at_k]}
+
+metrics:
+  - {name: "p90_absolute_error", title: "90th-percentile absolute error", use: "ETA promises"}
+  - {name: "within_window", title: "Share within the promised window", use: "delivery promise accuracy"}
+
+charts:
+  - {name: "otd_trend", chart: "line", x: "actual_delivery", y: "on_time", agg: "mean", title: "On-time delivery over time"}
+  - {name: "cost_by_route", chart: "bar", x: "route_id", y: "trip_cost", agg: "sum", title: "Cost by route"}
+  - {name: "distance_vs_duration", chart: "scatter", x: "distance_km", y: "duration_min", title: "Distance vs duration"}
+  - {name: "deliveries_map", chart: "map", x: "longitude", y: "latitude", title: "Delivery locations"}
+
+decisions:
+  - {when: "a shipment's delay risk is high before dispatch, action: re-route, swap vehicle or proactively update the customer ETA"}
+  - {when: "load factor on a lane stays low", action: "consolidate shipments or downsize vehicles"}
+  - {when: "a vehicle's fuel efficiency drops versus its own history, action: inspect tyres, engine and driver behaviour"}
+  - {when: "empty-mile ratio is high", action: "seek backhaul loads on the return leg"}
+
+glossary:
+  - {term: "Line haul", section: "fundamentals", definition: "Long-distance movement between hubs or cities."}
+  - {term: "Last mile", section: "fundamentals", definition: "The final leg from a hub to the customer; the most expensive part of delivery."}
+  - {term: "FTL", full_form: "Full truckload", section: "fundamentals", definition: "One shipment fills a whole truck."}
+  - {term: "LTL", full_form: "Less than truckload", section: "fundamentals", definition: "Several shippers share one truck."}
+  - {term: "3PL", full_form: "Third-party logistics", section: "fundamentals", definition: "An outsourced logistics provider."}
+  - {term: "Hub and spoke", section: "fundamentals", definition: "Network where shipments flow through central hubs."}
+  - {term: "Cross-docking", section: "processes", definition: "Transferring goods from inbound to outbound vehicles with little or no storage."}
+  - {term: "Dispatch", section: "processes", definition: "Assigning shipments to vehicles and drivers and releasing them."}
+  - {term: "POD", full_form: "Proof of delivery", section: "processes", definition: "Signature, photo or OTP confirming delivery.", columns: [pod_date]}
+  - {term: "Reverse logistics", section: "processes", definition: "Moving returns back from customers."}
+  - {term: "AWB", full_form: "Air waybill", section: "entities", definition: "Tracking document / number for a shipment.", columns: [awb]}
+  - {term: "Consignment", section: "entities", definition: "Goods sent in one shipment under one document."}
+  - {term: "Lane", section: "entities", definition: "A recurring origin-destination pair."}
+  - {term: "ETA", full_form: "Estimated time of arrival", section: "data_fields", definition: "Predicted arrival time.", use_cases: [eta_prediction]}
+  - {term: "Dwell time", section: "data_fields", definition: "Time a vehicle or shipment waits at a stop or hub."}
+  - {term: "Transit time", section: "data_fields", definition: "Time from pickup to delivery."}
+  - {term: "OTD", full_form: "On-time delivery", section: "kpis", definition: "Share of deliveries within the promised window.", kpis: [on_time_delivery]}
+  - {term: "OTIF", full_form: "On time in full", section: "kpis", definition: "Share of orders delivered on time and complete."}
+  - {term: "Load factor", section: "kpis", definition: "Used capacity over available capacity.", kpis: [load_factor]}
+  - {term: "Empty-mile ratio", section: "kpis", definition: "Distance driven empty over total distance.", kpis: [empty_mile_ratio]}
+  - {term: "Cost per km", section: "kpis", definition: "Operating cost divided by distance.", kpis: [cost_per_km]}
+  - {term: "Fleet utilisation", section: "kpis", definition: "Share of time or days vehicles are in revenue service."}
+  - {term: "First-attempt delivery rate", section: "kpis", definition: "Share delivered on the first attempt."}
+  - {term: "TCO", full_form: "Total cost of ownership", section: "financial", definition: "Purchase, fuel, maintenance, insurance and resale value of a vehicle over its life."}
+  - {term: "Fuel surcharge", section: "financial", definition: "Extra charge indexed to fuel prices."}
+  - {term: "Telematics", section: "data_engineering", definition: "Devices streaming GPS, speed, fuel and engine data from vehicles."}
+  - {term: "Geofence", section: "data_engineering", definition: "A virtual boundary that triggers events when a vehicle enters or leaves."}
+  - {term: "Map matching", section: "data_engineering", definition: "Snapping noisy GPS points to the road network."}
+  - {term: "Haversine distance", section: "feature_engineering", definition: "Great-circle distance between two coordinates."}
+  - {term: "Time-of-day features", section: "feature_engineering", definition: "Hour, weekday and holiday flags that capture traffic patterns."}
+  - {term: "Route history features", section: "feature_engineering", definition: "Historical mean and variance of duration on the same lane."}
+  - {term: "VRP", full_form: "Vehicle routing problem", section: "forecasting_optimization", definition: "Finding the cheapest routes for a fleet to serve all stops.", use_cases: [route_optimisation]}
+  - {term: "TSP", full_form: "Travelling salesman problem", section: "forecasting_optimization", definition: "The shortest tour visiting every stop once."}
+  - {term: "Time windows", section: "forecasting_optimization", definition: "Allowed delivery intervals per stop (VRPTW)."}
+  - {term: "Load building", section: "forecasting_optimization", definition: "Packing shipments into vehicles within weight and volume limits."}
+  - {term: "Graph neural networks for ETA", section: "deep_learning", definition: "Learning travel times over the road graph."}
+  - {term: "Trajectory models", section: "deep_learning", definition: "Sequence models over GPS traces."}
+  - {term: "P90 error", section: "evaluation_metrics", definition: "90th-percentile absolute ETA error; what customers feel on bad days."}
+  - {term: "Hours of service", section: "risk_compliance", definition: "Legal limits on driver working and driving hours."}
+  - {term: "E-way bill", section: "risk_compliance", definition: "Electronic permit for moving goods above a value (India GST)."}
+  - {term: "Control tower", section: "reporting", definition: "A live view of shipments, exceptions and fleet status."}
+  - {term: "Exception management", section: "decisions", definition: "Handling shipments at risk (delays, damages, failed attempts)."}
+  - {term: "Dynamic routing", section: "advanced", definition: "Re-optimising routes during the day as orders and traffic change."}

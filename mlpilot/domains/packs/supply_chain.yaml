@@ -1,0 +1,86 @@
+name: supply_chain
+title: Warehousing and Supply Chain
+version: "1.0"
+group: Industrial and supply chain
+description: Inventory, warehouses, suppliers, purchase orders, replenishment and fulfilment.
+aliases: [warehousing, warehouse, inventory, procurement, wms, scm, distribution, fulfilment_center]
+
+concepts:
+  sku: {key: true, type: "id", synonyms: [item_id, product_id, item_code, material, material_id, part_number]}
+  warehouse_id: {key: true, type: "id", synonyms: [warehouse, location, site, dc, distribution_center, plant]}
+  supplier_id: {type: "id", synonyms: [vendor, vendor_id, supplier]}
+  po_id: {type: "id", synonyms: [purchase_order, po_number, po]}
+  on_hand: {key: true, type: "numeric", synonyms: [stock_on_hand, inventory, quantity_on_hand, qoh, stock]}
+  demand: {key: true, type: "numeric", synonyms: [units_sold, consumption, shipped_qty, sales_qty, issued_qty]}
+  ordered_qty: {type: "numeric", synonyms: [order_qty, po_qty, quantity_ordered]}
+  received_qty: {type: "numeric", synonyms: [receipt_qty, quantity_received, grn_qty]}
+  lead_time_days: {type: "numeric", synonyms: [lead_time, supplier_lead_time, lt_days]}
+  unit_cost: {type: "numeric", synonyms: [cost, standard_cost, item_cost]}
+  date: {type: "date", synonyms: [snapshot_date, transaction_date, week, day]}
+  order_date: {type: "date", synonyms: [po_date]}
+  receipt_date: {type: "date", synonyms: [received_date, grn_date, delivery_date]}
+  promised_date: {type: "date", synonyms: [due_date, expected_date]}
+  picks: {type: "numeric", synonyms: [lines_picked, pick_count]}
+  pick_errors: {type: "numeric", synonyms: [mispicks, errors]}
+  bin_location: {type: "category", synonyms: [bin, slot, aisle]}
+
+kpis:
+  - {name: "inventory_value", title: "Inventory value", formula: "sum(on_hand * unit_cost)", unit: "currency"}
+  - {name: "inventory_turnover", title: "Inventory turnover", formula: "sum(demand) / mean(on_hand)", unit: "ratio", direction: "higher_is_better"}
+  - {name: "days_of_supply", title: "Days of supply", formula: "mean(on_hand) / mean(demand)", unit: "days"}
+  - {name: "stockout_rate", title: "Stock-out rate", formula: "share(on_hand <= 0)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "fill_rate", title: "Supplier fill rate", formula: "sum(received_qty) / sum(ordered_qty)", unit: "ratio", direction: "higher_is_better"}
+  - {name: "supplier_on_time", title: "Supplier on-time rate", formula: "share(receipt_date <= promised_date)", unit: "ratio", direction: "higher_is_better"}
+  - {name: "average_lead_time", title: "Average lead time", formula: "mean(lead_time_days)", fallbacks: ["mean(days_between(order_date, receipt_date))"], unit: "days"}
+  - {name: "pick_accuracy", title: "Pick accuracy", formula: "1 - sum(pick_errors) / sum(picks)", unit: "ratio", direction: "higher_is_better"}
+
+rules:
+  - {name: "on_hand_not_negative", check: "on_hand >= 0", severity: "medium", message: "Negative stock - unrecorded receipts or timing"}
+  - {name: "received_within_ordered", check: "received_qty <= ordered_qty * 1.1", severity: "low", message: "Over-receipt beyond tolerance"}
+  - {name: "receipt_after_order", check: "receipt_date >= order_date", severity: "high"}
+  - {name: "lead_time_plausible", check: "lead_time_days >= 0 and lead_time_days <= 365", severity: "low"}
+
+recipes:
+  - {name: "sku_rolling_demand", kind: "rolling", params: {entity: sku, date: date, value: demand, windows: [7, 28]}}
+  - {name: "sku_demand_profile", kind: "entity_aggregates", params: {entity: sku, value: demand, aggs: [mean, std, count]}, description: "Demand mean and variability (safety stock inputs)"}
+  - {name: "supplier_lead_time", kind: "entity_aggregates", params: {entity: supplier_id, value: lead_time_days, aggs: [mean, std]}}
+  - {name: "cover_days", kind: "ratio", params: {numerator: on_hand, denominator: demand}}
+
+use_cases:
+  - {name: "demand_forecasting", title: "Demand forecasting", task: "forecasting", target: "demand", requires: [sku, date], models: [Forecaster, gradient boosting with lags, intermittent-demand methods (Croston)], metrics: [wape, bias]}
+  - {name: "inventory_optimisation", title: "Safety stock / reorder points", task: "optimization", requires: [demand, lead_time_days], models: [service-level policies, simulation], metrics: [fill rate, inventory value]}
+  - {name: "stockout_prediction", title: "Stock-out risk", task: "binary", requires: [on_hand, demand], models: [gradient boosting], metrics: [recall, precision]}
+  - {name: "supplier_delay", title: "Supplier delay prediction", task: "binary", requires: [supplier_id, promised_date], models: [gradient boosting], metrics: [roc_auc]}
+  - {name: "slotting", title: "Warehouse slotting", task: "optimization", requires: [sku, picks], models: [ABC velocity rules, assignment optimisation], metrics: [travel distance]}
+
+charts:
+  - {name: "stock_trend", chart: "line", x: "date", y: "on_hand", agg: "sum", title: "Stock on hand over time"}
+  - {name: "stock_by_warehouse", chart: "bar", x: "warehouse_id", y: "on_hand", agg: "sum", title: "Stock by warehouse"}
+
+decisions:
+  - {when: "projected stock falls below the reorder point within the lead time", action: "release a purchase order"}
+  - {when: "stock ageing exceeds policy", action: "transfer, promote or write down"}
+
+glossary:
+  - {term: "Safety stock", section: "forecasting_optimization", definition: "Buffer stock covering demand and lead-time variability."}
+  - {term: "Reorder point", section: "forecasting_optimization", definition: "Stock level that triggers replenishment."}
+  - {term: "EOQ", full_form: "Economic order quantity", section: "forecasting_optimization", definition: "Order size minimising ordering and holding costs."}
+  - {term: "ABC analysis", section: "statistics", definition: "Classifying items by value share (A top 80%, B next 15%, C rest)."}
+  - {term: "XYZ analysis", section: "statistics", definition: "Classifying items by demand variability."}
+  - {term: "Bullwhip effect", section: "fundamentals", definition: "Demand variability amplifying upstream in a supply chain."}
+  - {term: "Lead time", section: "data_fields", definition: "Time from ordering to receiving.", columns: [lead_time_days]}
+  - {term: "GRN", full_form: "Goods received note", section: "processes", definition: "Document confirming receipt of goods."}
+  - {term: "Put-away", section: "processes", definition: "Moving received goods to storage locations."}
+  - {term: "Picking", section: "processes", definition: "Retrieving items from storage for orders (wave, batch, zone picking)."}
+  - {term: "Cycle counting", section: "processes", definition: "Counting subsets of inventory continuously."}
+  - {term: "WMS", full_form: "Warehouse management system", section: "data_engineering", definition: "Software controlling warehouse operations."}
+  - {term: "Fill rate", section: "kpis", definition: "Share of demand fulfilled from stock or of ordered quantity received.", kpis: [fill_rate]}
+  - {term: "Inventory turnover", section: "kpis", definition: "Demand (or COGS) over average inventory.", kpis: [inventory_turnover]}
+  - {term: "Days of supply", section: "kpis", definition: "How long current stock lasts at the current demand rate.", kpis: [days_of_supply]}
+  - {term: "Perfect order rate", section: "kpis", definition: "Orders delivered on time, complete, undamaged and with correct documents."}
+  - {term: "Carrying cost", section: "financial", definition: "Cost of holding inventory (capital, storage, obsolescence)."}
+  - {term: "Intermittent demand", section: "forecasting_optimization", definition: "Many zero-demand periods; needs Croston-type methods."}
+  - {term: "Slotting", section: "forecasting_optimization", definition: "Placing SKUs in bins to minimise pick travel.", use_cases: [slotting]}
+  - {term: "Incoterms", section: "risk_compliance", definition: "Standard trade terms defining delivery responsibilities."}
+  - {term: "Supplier scorecard", section: "reporting", definition: "On-time, in-full, quality and cost performance per supplier."}
+  - {term: "Multi-echelon inventory", section: "advanced", definition: "Optimising stock across several network levels jointly."}

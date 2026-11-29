@@ -1,0 +1,84 @@
+name: saas
+title: Software and SaaS
+version: "1.0"
+group: Technology and digital businesses
+description: Subscription software - accounts, plans, MRR, usage events, feature adoption, support tickets and churn.
+aliases: [software, subscription, b2b_saas, product_analytics, subscriptions, cloud_software, apps]
+
+concepts:
+  account_id: {key: true, type: "id", synonyms: [customer_id, tenant_id, org_id, company_id, workspace_id, user_id]}
+  plan: {type: "category", synonyms: [tier, subscription_plan, pricing_plan, package, product]}
+  mrr: {key: true, type: "numeric", synonyms: [monthly_recurring_revenue, monthly_revenue, monthly_charges, subscription_amount, monthlycharges]}
+  arr: {type: "numeric", synonyms: [annual_recurring_revenue, contract_value]}
+  seats: {type: "numeric", synonyms: [licenses, users, active_users, seat_count]}
+  signup_date: {type: "date", synonyms: [created_at, start_date, subscription_start, trial_start]}
+  churn_date: {type: "date", synonyms: [cancel_date, cancellation_date, end_date]}
+  churned: {key: true, type: "bool", synonyms: [churn, is_churned, cancelled, exited]}
+  tenure_months: {type: "numeric", synonyms: [tenure, months_active, account_age]}
+  logins: {type: "numeric", synonyms: [sessions, login_count, active_days, visits]}
+  events: {type: "numeric", synonyms: [usage, event_count, actions, api_calls]}
+  feature_adoption: {type: "numeric", synonyms: [features_used, adoption_score]}
+  tickets: {type: "numeric", synonyms: [support_tickets, cases, ticket_count]}
+  nps: {type: "numeric", synonyms: [nps_score, satisfaction, csat]}
+  expansion_mrr: {type: "numeric", synonyms: [upsell, expansion]}
+  event_date: {type: "date", synonyms: [date, timestamp, activity_date]}
+
+kpis:
+  - {name: "total_mrr", title: "MRR", formula: "sum(mrr)", unit: "currency", direction: "higher_is_better"}
+  - {name: "arr_run_rate", title: "ARR run-rate", formula: "sum(mrr) * 12", fallbacks: ["sum(arr)"], unit: "currency"}
+  - {name: "arpa", title: "ARPA (average revenue per account)", formula: "sum(mrr) / n_unique(account_id)", unit: "currency"}
+  - {name: "logo_churn_rate", title: "Logo churn rate", formula: "share(churned)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "revenue_churn_rate", title: "Revenue churn rate", formula: "sum(if_else(churned, mrr, 0)) / sum(mrr)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "average_tenure", title: "Average tenure (months)", formula: "mean(tenure_months)", unit: "months", direction: "higher_is_better"}
+  - {name: "ltv_simple", title: "LTV (ARPA / churn)", formula: "(sum(mrr) / n_unique(account_id)) / share(churned)", unit: "currency", direction: "higher_is_better"}
+  - {name: "average_nps", title: "Average NPS / satisfaction", formula: "mean(nps)", unit: "score"}
+  - {name: "accounts", title: "Accounts", formula: "n_unique(account_id)", unit: "count"}
+
+rules:
+  - {name: "mrr_not_negative", check: "mrr >= 0", severity: "high"}
+  - {name: "churn_after_signup", check: "churn_date >= signup_date", severity: "high"}
+  - {name: "tenure_not_negative", check: "tenure_months >= 0", severity: "medium"}
+
+recipes:
+  - {name: "account_age_days", kind: "tenure", params: {start: signup_date, end: event_date}}
+  - {name: "usage_trend", kind: "rolling", params: {entity: account_id, date: event_date, value: events, windows: [7, 30]}, description: "Declining usage precedes churn"}
+  - {name: "revenue_per_seat", kind: "ratio", params: {numerator: mrr, denominator: seats}}
+  - {name: "tickets_per_login", kind: "ratio", params: {numerator: tickets, denominator: logins}}
+
+use_cases:
+  - {name: "churn_prediction", title: "Churn prediction", task: "binary", target: "churned", models: [gradient boosting, survival], metrics: [roc_auc, recall_at_k, lift]}
+  - {name: "expansion_propensity", title: "Upsell / expansion propensity", task: "binary", requires: [seats, plan], models: [gradient boosting], metrics: [roc_auc, precision_at_k]}
+  - {name: "revenue_forecasting", title: "MRR forecasting", task: "forecasting", requires: [mrr, event_date], models: [cohort models, Forecaster], metrics: [mape]}
+  - {name: "usage_anomaly", title: "Usage anomaly detection", task: "anomaly", requires: [events, account_id], models: [isolation forest, seasonal baselines], metrics: [precision_at_k]}
+  - {name: "customer_health", title: "Customer health score", task: "regression", requires: [logins, tickets], models: [weighted index + gradient boosting], metrics: [rank correlation with churn]}
+
+charts:
+  - {name: "mrr_by_plan", chart: "bar", x: "plan", y: "mrr", agg: "sum", title: "MRR by plan"}
+  - {name: "churn_by_tenure", chart: "line", x: "tenure_months", y: "churned", agg: "mean", title: "Churn by tenure"}
+
+decisions:
+  - {when: "an account's churn risk is high and its usage is falling, action: customer-success outreach and an adoption plan before renewal"}
+  - {when: "seat utilisation is near 100% on a lower plan", action: "propose an upgrade"}
+
+glossary:
+  - {term: "MRR", full_form: "Monthly recurring revenue", section: "kpis", definition: "Normalised monthly subscription revenue.", kpis: [total_mrr], columns: [mrr]}
+  - {term: "ARR", full_form: "Annual recurring revenue", section: "kpis", definition: "MRR x 12 for annual-contract businesses.", kpis: [arr_run_rate]}
+  - {term: "NRR", full_form: "Net revenue retention", section: "kpis", definition: "Revenue from a cohort a year later including expansion and churn, over its starting revenue."}
+  - {term: "GRR", full_form: "Gross revenue retention", section: "kpis", definition: "Retention excluding expansion (max 100%)."}
+  - {term: "Logo churn", section: "kpis", definition: "Share of customers lost.", kpis: [logo_churn_rate]}
+  - {term: "ARPA", full_form: "Average revenue per account", section: "kpis", definition: "MRR divided by accounts.", kpis: [arpa]}
+  - {term: "LTV", full_form: "Customer lifetime value", section: "financial", definition: "Expected revenue (or margin) over a customer's life."}
+  - {term: "CAC payback", section: "financial", definition: "Months to recover acquisition cost from gross margin."}
+  - {term: "LTV to CAC ratio", section: "financial", definition: "Lifetime value over acquisition cost; 3x is a common target."}
+  - {term: "Activation rate", section: "kpis", definition: "Share of sign-ups reaching the key first-value moment."}
+  - {term: "DAU / MAU", full_form: "Daily over monthly active users", section: "kpis", definition: "Stickiness of a product."}
+  - {term: "Cohort analysis", section: "statistics", definition: "Tracking groups by sign-up month over time."}
+  - {term: "Product-led growth", section: "fundamentals", definition: "Acquisition and expansion driven by the product itself (free tiers, trials)."}
+  - {term: "Freemium", section: "fundamentals", definition: "A free plan with paid upgrades."}
+  - {term: "Expansion MRR", section: "financial", definition: "Added MRR from upgrades and seats."}
+  - {term: "Customer health score", section: "feature_engineering", definition: "Index of usage, support, payment and sentiment signals."}
+  - {term: "Event tracking", section: "data_engineering", definition: "Logging user actions (Segment, Amplitude) with a tracking plan."}
+  - {term: "Survival analysis for churn", section: "machine_learning", definition: "Modelling time to churn with censoring."}
+  - {term: "SOC 2", section: "risk_compliance", definition: "Audit of security, availability and confidentiality controls."}
+  - {term: "QBR", full_form: "Quarterly business review", section: "reporting", definition: "Periodic review with a customer on value and goals."}
+  - {term: "Usage-based pricing", section: "advanced", definition: "Charging by consumption (API calls, compute)."}

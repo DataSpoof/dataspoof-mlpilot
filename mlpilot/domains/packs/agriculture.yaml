@@ -1,0 +1,79 @@
+name: agriculture
+title: Agriculture
+version: "1.0"
+group: Other industries
+description: Farms, fields and crops - yield, soil, weather, irrigation, inputs, pests and commodity prices.
+aliases: [agri, farming, agritech, crops, agronomy, precision_agriculture]
+
+concepts:
+  field_id: {key: true, type: "id", synonyms: [farm_id, plot_id, parcel, field, farmer_id]}
+  crop: {key: true, type: "category", synonyms: [crop_type, variety, commodity, crop_name]}
+  season: {type: "category", synonyms: [crop_season, kharif_rabi]}
+  area_ha: {type: "numeric", synonyms: [area, hectares, acres, plot_area]}
+  yield_t: {key: true, type: "numeric", synonyms: [yield, production, harvest, output_tonnes, crop_yield, yield_kg]}
+  rainfall_mm: {type: "numeric", synonyms: [rainfall, precipitation, rain]}
+  temperature: {type: "numeric", synonyms: [temp, avg_temperature]}
+  soil_ph: {type: "numeric", synonyms: [ph]}
+  nitrogen: {type: "numeric", synonyms: [n, n_content]}
+  phosphorus: {type: "numeric", synonyms: [p, p_content]}
+  potassium: {type: "numeric", synonyms: [k, k_content]}
+  soil_moisture: {type: "numeric", synonyms: [moisture, vwc]}
+  irrigation_mm: {type: "numeric", synonyms: [irrigation, water_applied]}
+  fertilizer_kg: {type: "numeric", synonyms: [fertilizer, fertiliser, urea_kg]}
+  pest_incidence: {type: "bool", synonyms: [pest, disease, infestation]}
+  price: {type: "numeric", synonyms: [market_price, mandi_price, modal_price]}
+  date: {type: "date", synonyms: [sowing_date, harvest_date, observation_date]}
+  ndvi: {type: "numeric", synonyms: [vegetation_index, evi]}
+
+kpis:
+  - {name: "yield_per_ha", title: "Yield per hectare", formula: "sum(yield_t) / sum(area_ha)", unit: "t/ha", direction: "higher_is_better"}
+  - {name: "total_production", title: "Total production", formula: "sum(yield_t)", unit: "t"}
+  - {name: "water_productivity", title: "Water productivity (t per mm)", formula: "sum(yield_t) / sum(rainfall_mm + irrigation_mm)", unit: "t/mm", direction: "higher_is_better"}
+  - {name: "fertilizer_efficiency", title: "Yield per kg fertiliser", formula: "sum(yield_t) / sum(fertilizer_kg)", unit: "t/kg"}
+  - {name: "pest_incidence_rate", title: "Pest / disease incidence", formula: "share(pest_incidence)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "average_price", title: "Average market price", formula: "mean(price)", unit: "currency"}
+
+rules:
+  - {name: "yield_not_negative", check: "yield_t >= 0", severity: "high"}
+  - {name: "ph_in_range", check: "soil_ph >= 3 and soil_ph <= 10", severity: "medium"}
+  - {name: "rainfall_not_negative", check: "rainfall_mm >= 0", severity: "high"}
+  - {name: "area_positive", check: "area_ha > 0", severity: "high"}
+
+recipes:
+  - {name: "yield_per_area", kind: "ratio", params: {numerator: yield_t, denominator: area_ha}}
+  - {name: "npk_total", kind: "formula", params: {formula: "nitrogen + phosphorus + potassium"}}
+  - {name: "crop_baseline", kind: "entity_aggregates", params: {entity: crop, value: yield_t, aggs: [mean, std]}}
+  - {name: "observation", kind: "date_parts", params: {date: date}}
+
+use_cases:
+  - {name: "yield_prediction", title: "Crop yield prediction", task: "regression", target: "yield_t", requires: [crop], models: [gradient boosting on weather / soil / NDVI], metrics: [rmse, mape]}
+  - {name: "crop_recommendation", title: "Crop recommendation", task: "multiclass", target: "crop", requires: [soil_ph], models: [gradient boosting, random forest], metrics: [accuracy, f1_macro]}
+  - {name: "pest_detection", title: "Pest / disease detection", task: "binary", target: "pest_incidence", models: [image classification on leaf photos, tabular risk models], metrics: [recall]}
+  - {name: "price_forecasting", title: "Commodity price forecasting", task: "forecasting", target: "price", requires: [date], models: [Forecaster], metrics: [mape]}
+  - {name: "irrigation_scheduling", title: "Irrigation scheduling", task: "optimization", requires: [soil_moisture], models: [water-balance models + forecasts], metrics: [water saved, yield]}
+
+charts:
+  - {name: "yield_by_crop", chart: "bar", x: "crop", y: "yield_t", agg: "mean", title: "Yield by crop"}
+  - {name: "yield_vs_rain", chart: "scatter", x: "rainfall_mm", y: "yield_t", title: "Yield vs rainfall"}
+
+decisions:
+  - {when: "forecast soil moisture falls below the crop's stress threshold, action: irrigate before stress"}
+  - {when: "pest risk is high for the coming week", action: "targeted scouting and spraying where needed"}
+
+glossary:
+  - {term: "NDVI", full_form: "Normalised difference vegetation index", section: "feature_engineering", definition: "Satellite index of plant vigour from red and near-infrared reflectance."}
+  - {term: "NPK", section: "data_fields", definition: "Nitrogen, phosphorus and potassium nutrient levels."}
+  - {term: "Kharif", section: "fundamentals", definition: "Monsoon crop season (India)."}
+  - {term: "Rabi", section: "fundamentals", definition: "Winter crop season (India)."}
+  - {term: "Yield gap", section: "kpis", definition: "Difference between potential and actual yield."}
+  - {term: "Evapotranspiration", section: "statistics", definition: "Water lost by evaporation and plant transpiration."}
+  - {term: "Growing degree days", section: "feature_engineering", definition: "Accumulated heat units driving crop development."}
+  - {term: "Precision agriculture", section: "fundamentals", definition: "Managing fields variably using sensors and maps."}
+  - {term: "Crop rotation", section: "processes", definition: "Alternating crops to maintain soil health."}
+  - {term: "MSP", full_form: "Minimum support price", section: "financial", definition: "Government-guaranteed price for crops (India)."}
+  - {term: "Mandi", section: "entities", definition: "Regulated agricultural market (India)."}
+  - {term: "Soil health card", section: "data_fields", definition: "Soil test report with nutrient recommendations."}
+  - {term: "Remote sensing", section: "data_engineering", definition: "Satellite or drone imagery of fields."}
+  - {term: "Crop insurance", section: "risk_compliance", definition: "Cover against yield loss (e.g. PMFBY)."}
+  - {term: "Plant disease classification", section: "deep_learning", definition: "CNNs classifying leaf images."}
+  - {term: "Variable-rate application", section: "advanced", definition: "Applying inputs at rates varying across a field."}

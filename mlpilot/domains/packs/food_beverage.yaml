@@ -1,0 +1,70 @@
+name: food_beverage
+title: Food and Beverage
+version: "1.0"
+group: Other industries
+description: Food processing, restaurants and QSR - batches, recipes, shelf life, spoilage, food safety, outlets and menu sales.
+aliases: [food, fnb, f_and_b, restaurant, qsr, food_processing, dairy, bakery, beverage]
+
+concepts:
+  product_id: {key: true, type: "id", synonyms: [item_id, sku, menu_item, recipe_id, product]}
+  batch_id: {type: "id", synonyms: [batch, lot, lot_no]}
+  outlet_id: {type: "id", synonyms: [store_id, restaurant_id, outlet, kitchen_id]}
+  production_date: {type: "date", synonyms: [manufacture_date, mfg_date, prep_date]}
+  expiry_date: {type: "date", synonyms: [best_before, use_by, expiry]}
+  date: {type: "date", synonyms: [sale_date, day, order_date]}
+  quantity: {key: true, type: "numeric", synonyms: [qty, units_sold, portions, covers]}
+  waste_qty: {key: true, type: "numeric", synonyms: [waste, spoilage, wastage, discarded]}
+  produced_qty: {type: "numeric", synonyms: [produced, prepared, output]}
+  revenue: {type: "numeric", synonyms: [sales, amount]}
+  food_cost: {type: "numeric", synonyms: [ingredient_cost, cost, cogs]}
+  temperature_c: {type: "numeric", synonyms: [storage_temperature, temp, holding_temperature]}
+  inspection_failed: {type: "bool", synonyms: [non_compliant, haccp_fail, failed_inspection]}
+  shelf_life_days: {type: "numeric", synonyms: [shelf_life]}
+
+kpis:
+  - {name: "waste_rate", title: "Waste rate", formula: "sum(waste_qty) / sum(produced_qty)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "food_cost_pct", title: "Food cost %", formula: "sum(food_cost) / sum(revenue)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "units_sold", title: "Units sold", formula: "sum(quantity)", unit: "count"}
+  - {name: "average_shelf_life", title: "Average shelf life (days)", formula: "mean(shelf_life_days)", fallbacks: ["mean(days_between(production_date, expiry_date))"], unit: "days"}
+  - {name: "inspection_failure_rate", title: "Inspection failure rate", formula: "share(inspection_failed)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "cold_chain_breaches", title: "Readings above 5 °C", formula: "share(temperature_c > 5)", unit: "ratio", direction: "lower_is_better"}
+
+rules:
+  - {name: "expiry_after_production", check: "expiry_date >= production_date", severity: "high"}
+  - {name: "waste_within_production", check: "waste_qty <= produced_qty", severity: "medium"}
+  - {name: "cold_storage", check: "temperature_c <= 8", severity: "medium", message: "Chilled storage above 8 °C"}
+
+recipes:
+  - {name: "product_demand", kind: "rolling", params: {entity: product_id, date: date, value: quantity, windows: [7, 28]}}
+  - {name: "sale_day", kind: "date_parts", params: {date: date}}
+  - {name: "days_to_expiry", kind: "tenure", params: {start: date, end: expiry_date}}
+
+use_cases:
+  - {name: "demand_forecasting", title: "Demand forecasting (prep planning)", task: "forecasting", target: "quantity", requires: [product_id, date], models: [Forecaster, gradient boosting with weather and events], metrics: [wape]}
+  - {name: "spoilage_prediction", title: "Spoilage / waste prediction", task: "regression", target: "waste_qty", models: [gradient boosting], metrics: [mae]}
+  - {name: "food_safety_risk", title: "Food-safety risk scoring", task: "binary", target: "inspection_failed", models: [gradient boosting], metrics: [recall]}
+  - {name: "menu_engineering", title: "Menu engineering", task: "clustering", requires: [product_id, revenue], models: [popularity x margin matrix], metrics: [contribution margin]}
+
+charts:
+  - {name: "waste_by_product", chart: "bar", x: "product_id", y: "waste_qty", agg: "sum", title: "Waste by product"}
+  - {name: "sales_trend", chart: "line", x: "date", y: "quantity", agg: "sum", title: "Units over time"}
+
+decisions:
+  - {when: "forecast demand for tomorrow is low for a perishable item", action: "reduce prep and schedule a markdown near expiry"}
+  - {when: "storage temperature breaches the limit", action: "quarantine the affected stock and check the equipment"}
+
+glossary:
+  - {term: "HACCP", full_form: "Hazard analysis and critical control points", section: "risk_compliance", definition: "Food-safety system controlling hazards at critical points."}
+  - {term: "FSSAI", full_form: "Food Safety and Standards Authority of India", section: "risk_compliance", definition: "Indian food regulator."}
+  - {term: "Cold chain", section: "processes", definition: "Temperature-controlled storage and transport."}
+  - {term: "FEFO", full_form: "First expired first out", section: "processes", definition: "Using stock with the earliest expiry first."}
+  - {term: "Shelf life", section: "data_fields", definition: "Time a product stays safe and acceptable."}
+  - {term: "Food cost percentage", section: "kpis", definition: "Ingredient cost over food revenue.", kpis: [food_cost_pct]}
+  - {term: "Covers", section: "data_fields", definition: "Number of diners served."}
+  - {term: "Yield (recipe)", section: "data_fields", definition: "Usable output from raw ingredients."}
+  - {term: "Traceability", section: "risk_compliance", definition: "Tracking ingredients and batches through the supply chain for recalls."}
+  - {term: "Menu engineering", section: "decisions", definition: "Classifying items by popularity and margin (stars, plowhorses, puzzles, dogs)."}
+  - {term: "Prep planning", section: "forecasting_optimization", definition: "Deciding how much to prepare from the demand forecast."}
+  - {term: "Spoilage", section: "kpis", definition: "Product discarded as unfit."}
+  - {term: "Sensory analysis", section: "statistics", definition: "Panels scoring taste, smell and texture."}
+  - {term: "Recipe optimisation", section: "advanced", definition: "Reformulating recipes for cost, nutrition and taste."}

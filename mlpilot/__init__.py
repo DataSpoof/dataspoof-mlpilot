@@ -48,6 +48,9 @@ from . import compression
 from . import orchestration, supply_chain
 from .orchestration import Goal, goal_from_text
 from .supply_chain import generate_sbom, scan_model
+from . import domains, engines, packages
+from .engines import (AudioPipeline, EnginePipeline, EngineResult, ModalityEngine, MultimodalPipeline, TabularPipeline,
+                      TextPipeline, VideoPipeline, VisionPipeline, auto_pipeline, detect_modality, list_engines)
 from .compression import DtypeReport, OptimizeDtypes, dequantize_vectors, optimize_dtypes, quantize_vectors
 from .deploy.quantize import QuantizationReport, quantize_model, quantize_onnx
 from .ingestion import (BigQuerySource, IncrementalLoader, IngestResult, RESTSource, SnowflakeSource, SQLSource,

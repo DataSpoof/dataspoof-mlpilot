@@ -1,0 +1,154 @@
+name: manufacturing
+title: Manufacturing
+version: "1.0"
+group: Industrial and supply chain
+description: Discrete and process manufacturing - machines, production lines, work orders, batches, quality inspections, downtime and maintenance.
+aliases: [factory, production, industrial, plant, industry_4_0, iiot, predictive_maintenance, quality]
+
+concepts:
+  machine_id: {key: true, type: "id", synonyms: [machine, asset_id, equipment_id, equipment, device_id, unit_id, tool_id, station_id]}
+  line_id: {type: "id", synonyms: [line, production_line, cell, work_center, workcenter]}
+  work_order: {type: "id", synonyms: [work_order_id, wo, job_id, production_order, order_id]}
+  batch_id: {type: "id", synonyms: [batch, lot, lot_id, lot_no, batch_no, serial_no]}
+  timestamp: {key: true, type: "date", synonyms: [time, datetime, date, reading_time, event_time, measured_at, shift_date]}
+  shift: {type: "category", synonyms: [shift_id, shift_name, crew]}
+  units_produced: {key: true, type: "numeric", synonyms: [output, produced, good_units, total_count, quantity, units, production_count, pieces]}
+  defects: {key: true, type: "numeric", synonyms: [defect_count, rejects, rejected, scrap, scrap_count, bad_units, nonconforming]}
+  planned_time: {type: "numeric", synonyms: [planned_production_time, scheduled_time, available_time, planned_minutes]}
+  run_time: {type: "numeric", synonyms: [operating_time, uptime, runtime, run_minutes]}
+  downtime: {key: true, type: "numeric", synonyms: [downtime_minutes, stop_time, stoppage, idle_time, breakdown_minutes]}
+  ideal_cycle_time: {type: "numeric", synonyms: [standard_cycle_time, target_cycle_time, ideal_ct]}
+  cycle_time: {type: "numeric", synonyms: [ct, actual_cycle_time, process_time]}
+  temperature: {type: "numeric", synonyms: [temp, air_temperature, process_temperature, temperature_c]}
+  vibration: {type: "numeric", synonyms: [vib, vibration_rms, acceleration]}
+  pressure: {type: "numeric", synonyms: [psi, bar, hydraulic_pressure]}
+  rotational_speed: {type: "numeric", synonyms: [rpm, speed, spindle_speed]}
+  torque: {type: "numeric", synonyms: [nm, torque_nm, load]}
+  tool_wear: {type: "numeric", synonyms: [tool_wear_min, wear]}
+  failure: {key: true, type: "bool", synonyms: [machine_failure, failed, breakdown, fault, failure_flag, target]}
+  failure_type: {type: "category", synonyms: [fault_code, failure_mode, error_code, alarm_code]}
+  maintenance_date: {type: "date", synonyms: [last_maintenance, service_date, pm_date]}
+  energy_kwh: {type: "numeric", synonyms: [energy, kwh, power_consumption, energy_consumption]}
+  cost: {type: "numeric", synonyms: [production_cost, unit_cost, cost_per_unit]}
+
+entities:
+  - {name: "machine", key: "machine_id", description: "A piece of equipment with sensors, a maintenance history and failure modes"}
+  - {name: "production_line", key: "line_id", description: "Machines in sequence producing a product"}
+  - {name: "work_order", key: "work_order", description: "An instruction to produce a quantity of a product"}
+  - {name: "batch", key: "batch_id", description: "Units produced together and traceable together"}
+  - {name: "inspection", description: "Quality check of units or a batch with defects found"}
+processes:
+  - {name: "production", steps: [planning (MPS / MRP), scheduling, setup / changeover, run, inspection, packing]}
+  - {name: "maintenance", steps: [condition monitoring, alarm, work request, diagnosis, repair, return to service]}
+  - {name: "quality", steps: [incoming inspection, in-process SPC, final inspection, NCR, root cause (8D), CAPA]}
+
+kpis:
+  - {name: "units_produced", title: "Units produced", formula: "sum(units_produced)", unit: "count", direction: "higher_is_better"}
+  - {name: "defect_rate", title: "Defect rate", formula: "sum(defects) / sum(units_produced)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "first_pass_yield", title: "First-pass yield", formula: "(sum(units_produced) - sum(defects)) / sum(units_produced)", unit: "ratio", direction: "higher_is_better"}
+  - {name: "availability", title: "Availability (OEE)", formula: "sum(run_time) / sum(planned_time)", fallbacks: ["(sum(planned_time) - sum(downtime)) / sum(planned_time)"], unit: "ratio", direction: "higher_is_better"}
+  - {name: "performance", title: "Performance (OEE)", formula: "sum(ideal_cycle_time * units_produced) / sum(run_time)", unit: "ratio", direction: "higher_is_better"}
+  - {name: "oee", title: "OEE", formula: "sum(ideal_cycle_time * (units_produced - defects)) / sum(planned_time)", unit: "ratio", direction: "higher_is_better", description: "Availability x performance x quality"}
+  - {name: "failure_rate", title: "Failure rate (records)", formula: "share(failure)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "failures", title: "Failures", formula: "sum(if_else(failure, 1, 0))", unit: "count", direction: "lower_is_better"}
+  - {name: "total_downtime", title: "Total downtime", formula: "sum(downtime)", unit: "minutes", direction: "lower_is_better"}
+  - {name: "mtbf", title: "MTBF (run time per failure)", formula: "sum(run_time) / sum(if_else(failure, 1, 0))", unit: "minutes", direction: "higher_is_better"}
+  - {name: "mttr", title: "MTTR (downtime per failure)", formula: "sum(downtime) / sum(if_else(failure, 1, 0))", unit: "minutes", direction: "lower_is_better"}
+  - {name: "average_cycle_time", title: "Average cycle time", formula: "mean(cycle_time)", unit: "seconds", direction: "lower_is_better"}
+  - {name: "energy_per_unit", title: "Energy per unit", formula: "sum(energy_kwh) / sum(units_produced)", unit: "kWh", direction: "lower_is_better"}
+  - {name: "machines", title: "Machines", formula: "n_unique(machine_id)", unit: "count"}
+
+rules:
+  - {name: "defects_not_above_output", check: "defects <= units_produced", severity: "high", message: "More defects than units produced"}
+  - {name: "output_not_negative", check: "units_produced >= 0", severity: "high"}
+  - {name: "runtime_within_plan", check: "run_time <= planned_time * 1.05", severity: "medium", message: "Run time longer than planned time - check shift definitions"}
+  - {name: "downtime_not_negative", check: "downtime >= 0", severity: "high"}
+  - {name: "temperature_plausible", check: "temperature > -50 and temperature < 1500", severity: "low", message: "Sensor reading outside the physical range - a stuck or disconnected sensor"}
+  - {name: "speed_not_negative", check: "rotational_speed >= 0", severity: "medium"}
+  - {name: "reading_not_in_future", check: "timestamp <= today()", severity: "low"}
+
+recipes:
+  - {name: "quality_rate", kind: "formula", params: {formula: "(units_produced - defects) / units_produced"}}
+  - {name: "power", kind: "formula", params: {formula: "torque * rotational_speed * 2 * 3.14159 / 60"}, description: "Mechanical power (W) from torque and speed"}
+  - {name: "sensor_rolling_temp", kind: "rolling", params: {entity: machine_id, date: timestamp, value: temperature, windows: [6, 24]}, description: "Past-only rolling temperature per machine"}
+  - {name: "sensor_rolling_vibration", kind: "rolling", params: {entity: machine_id, date: timestamp, value: vibration, windows: [6, 24]}}
+  - {name: "machine_defects", kind: "entity_aggregates", params: {entity: machine_id, value: defects, aggs: [mean, sum]}}
+  - {name: "time_since_maintenance", kind: "tenure", params: {start: maintenance_date, end: timestamp}, description: "Days since the last maintenance"}
+  - {name: "reading_time", kind: "date_parts", params: {date: timestamp}}
+
+use_cases:
+  - {name: "predictive_maintenance", title: "Predictive maintenance (failure in the next N hours)", task: "binary", target: "failure", requires: [machine_id], models: [gradient boosting on rolling sensor features, survival models], metrics: [recall, precision, pr_auc, lead time], description: "Predict failures early enough to plan maintenance"}
+  - {name: "remaining_useful_life", title: "Remaining useful life", task: "regression", requires: [machine_id, timestamp], models: [gradient boosting, survival analysis, LSTM], metrics: [rmse, nasa scoring function]}
+  - {name: "quality_prediction", title: "Defect / quality prediction", task: "regression", target: "defects", requires: [units_produced], models: [gradient boosting], metrics: [rmse, mae], description: "Predict scrap from process parameters"}
+  - {name: "anomaly_detection", title: "Sensor anomaly detection", task: "anomaly", requires: [machine_id, timestamp], models: [isolation forest, AutoAnomaly, autoencoders], metrics: [precision_at_k, false alarms per day]}
+  - {name: "failure_mode_classification", title: "Failure-mode classification", task: "multiclass", target: "failure_type", models: [gradient boosting], metrics: [f1_macro, confusion matrix]}
+  - {name: "production_forecasting", title: "Production / throughput forecasting", task: "forecasting", target: "units_produced", requires: [timestamp], models: [Forecaster, gradient boosting with lags], metrics: [wape, mape]}
+  - {name: "energy_optimisation", title: "Energy optimisation", task: "regression", target: "energy_kwh", requires: [units_produced], models: [gradient boosting], metrics: [rmse, savings]}
+
+metrics:
+  - {name: "pr_auc", title: "Precision-recall AUC", use: "rare failures"}
+  - {name: "lead_time", title: "Warning lead time", use: "hours between the first alert and the failure"}
+  - {name: "false_alarms_per_day", title: "False alarms per machine-day", use: "alert fatigue budget"}
+  - {name: "cpk", title: "Process capability index", formula: "min(USL - mean, mean - LSL) / (3 sigma)", use: "process quality"}
+
+charts:
+  - {name: "output_trend", chart: "line", x: "timestamp", y: "units_produced", agg: "sum", title: "Output over time"}
+  - {name: "defects_by_machine", chart: "bar", x: "machine_id", y: "defects", agg: "sum", title: "Defects by machine (Pareto)"}
+  - {name: "temperature_trend", chart: "line", x: "timestamp", y: "temperature", agg: "mean", title: "Temperature over time"}
+  - {name: "downtime_by_shift", chart: "bar", x: "shift", y: "downtime", agg: "sum", title: "Downtime by shift"}
+
+decisions:
+  - {when: "failure probability within the horizon exceeds the threshold", action: "schedule maintenance in the next planned stop and pre-order the part"}
+  - {when: "a machine's defect rate drifts above its control limit, action: stop and investigate (SPC rule) before more scrap is made"}
+  - {when: "availability is the lowest OEE factor", action: "attack changeovers (SMED) and breakdowns first"}
+  - {when: "energy per unit rises without output change", action: "inspect for leaks, idling or worn equipment"}
+
+glossary:
+  - {term: "OEE", full_form: "Overall equipment effectiveness", section: "kpis", definition: "Availability x performance x quality; world-class is about 85%.", kpis: [oee]}
+  - {term: "Availability", section: "kpis", definition: "Run time over planned production time.", kpis: [availability]}
+  - {term: "Performance efficiency", section: "kpis", definition: "Ideal cycle time x units over run time.", kpis: [performance]}
+  - {term: "First-pass yield", section: "kpis", definition: "Share of units right first time without rework.", kpis: [first_pass_yield]}
+  - {term: "Throughput", section: "kpis", definition: "Units completed per unit of time."}
+  - {term: "Takt time", section: "kpis", definition: "Available time divided by customer demand; the pace production must keep."}
+  - {term: "MTBF", full_form: "Mean time between failures", section: "kpis", definition: "Average operating time between failures.", kpis: [mtbf]}
+  - {term: "MTTR", full_form: "Mean time to repair", section: "kpis", definition: "Average time to restore after a failure.", kpis: [mttr]}
+  - {term: "Scrap rate", section: "kpis", definition: "Share of material or units discarded."}
+  - {term: "Capacity utilisation", section: "kpis", definition: "Actual output over maximum possible output."}
+  - {term: "Lean manufacturing", section: "fundamentals", definition: "Eliminating waste (muda) to maximise value."}
+  - {term: "Six Sigma", section: "fundamentals", definition: "Reducing variation to 3.4 defects per million opportunities (DMAIC)."}
+  - {term: "Industry 4.0", section: "fundamentals", definition: "Connected, sensor-rich, data-driven factories."}
+  - {term: "Kanban", section: "processes", definition: "Pull-based signalling of when to produce or replenish."}
+  - {term: "SMED", full_form: "Single-minute exchange of die", section: "processes", definition: "Reducing changeover time."}
+  - {term: "TPM", full_form: "Total productive maintenance", section: "processes", definition: "Operators and maintenance jointly keep equipment healthy."}
+  - {term: "CAPA", full_form: "Corrective and preventive action", section: "processes", definition: "Fixing a quality problem and preventing recurrence."}
+  - {term: "8D", section: "processes", definition: "An eight-discipline problem-solving method for quality issues."}
+  - {term: "Preventive maintenance", section: "processes", definition: "Maintenance on a fixed schedule regardless of condition."}
+  - {term: "Condition-based maintenance", section: "processes", definition: "Maintenance triggered by measured condition (vibration, temperature)."}
+  - {term: "Predictive maintenance", section: "machine_learning", definition: "Forecasting failures from sensor data to act before they happen.", use_cases: [predictive_maintenance]}
+  - {term: "BOM", full_form: "Bill of materials", section: "entities", definition: "The components and quantities that make up a product."}
+  - {term: "Routing", section: "entities", definition: "The sequence of operations and work centres to make a product."}
+  - {term: "Work order", section: "entities", definition: "An authorised instruction to produce a quantity.", columns: [work_order]}
+  - {term: "Lot traceability", section: "entities", definition: "Linking each unit to its raw-material lots, machines and operators."}
+  - {term: "MES", full_form: "Manufacturing execution system", section: "data_engineering", definition: "System that tracks production on the shop floor."}
+  - {term: "SCADA", full_form: "Supervisory control and data acquisition", section: "data_engineering", definition: "System collecting sensor data and controlling equipment."}
+  - {term: "Historian", section: "data_engineering", definition: "Time-series database storing high-frequency sensor readings (PI, Ignition)."}
+  - {term: "OPC UA", section: "data_engineering", definition: "An industrial protocol for machine-to-system data exchange."}
+  - {term: "Sampling rate", section: "data_engineering", definition: "How often a sensor is read; must be aligned before modelling."}
+  - {term: "Rolling statistics", section: "feature_engineering", definition: "Moving mean, std, min and max of sensor signals over windows."}
+  - {term: "Spectral features", section: "feature_engineering", definition: "Frequency-domain features (FFT bands) of vibration signals."}
+  - {term: "Degradation trend", section: "feature_engineering", definition: "Slope of a health indicator over time."}
+  - {term: "RUL", full_form: "Remaining useful life", section: "forecasting_optimization", definition: "Expected time until an asset fails.", use_cases: [remaining_useful_life]}
+  - {term: "MRP", full_form: "Material requirements planning", section: "forecasting_optimization", definition: "Computing material needs from the production plan and BOM."}
+  - {term: "Production scheduling", section: "forecasting_optimization", definition: "Sequencing jobs on machines to meet due dates at least cost."}
+  - {term: "SPC", full_form: "Statistical process control", section: "statistics", definition: "Control charts that detect when a process drifts from its normal variation."}
+  - {term: "Control limits", section: "statistics", definition: "Mean ± 3 sigma of a stable process; points outside signal special causes."}
+  - {term: "Cp / Cpk", full_form: "Process capability indices", section: "statistics", definition: "How well a process fits within specification limits."}
+  - {term: "Pareto analysis", section: "statistics", definition: "Ranking defect causes; typically 20% of causes give 80% of defects."}
+  - {term: "Autoencoder anomaly detection", section: "deep_learning", definition: "A neural network trained to reconstruct normal signals; high error flags anomalies."}
+  - {term: "Visual inspection model", section: "deep_learning", definition: "A CNN that detects surface defects in product images."}
+  - {term: "Digital twin", section: "advanced", definition: "A live simulation model of an asset or line fed by real data."}
+  - {term: "ISO 9001", section: "risk_compliance", definition: "Quality management system standard."}
+  - {term: "Lockout / tagout", section: "risk_compliance", definition: "Safety procedure isolating energy before maintenance."}
+  - {term: "Andon", section: "reporting", definition: "A visual signal (board / light) showing line status and problems."}
+  - {term: "Shift report", section: "reporting", definition: "Output, downtime, defects and incidents per shift."}
+  - {term: "Run-to-failure", section: "decisions", definition: "Deliberately not maintaining cheap, non-critical assets until they break."}

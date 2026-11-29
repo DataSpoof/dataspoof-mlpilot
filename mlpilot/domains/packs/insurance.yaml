@@ -1,0 +1,91 @@
+name: insurance
+title: Insurance
+version: "1.0"
+group: Commerce and business
+description: Life, health and general (property and casualty) insurance - policies, premiums, claims, underwriting and renewals.
+aliases: [insurer, p_and_c, property_casualty, general_insurance, life_insurance, health_insurance, motor_insurance, insurtech]
+
+concepts:
+  policy_id: {key: true, type: "id", synonyms: [policy, policy_no, policy_number, contract_id]}
+  policyholder_id: {type: "id", synonyms: [customer_id, insured_id, client_id, holder_id]}
+  claim_id: {key: true, type: "id", synonyms: [claim, claim_no, claim_number]}
+  premium: {key: true, type: "numeric", synonyms: [written_premium, earned_premium, annual_premium, gross_premium, premium_amount]}
+  claim_amount: {key: true, type: "numeric", synonyms: [claim_value, loss_amount, paid_amount, incurred, incurred_loss, settlement_amount]}
+  sum_insured: {type: "numeric", synonyms: [coverage, coverage_amount, insured_value, sum_assured, limit]}
+  deductible: {type: "numeric", synonyms: [excess, deductible_amount]}
+  policy_start: {type: "date", synonyms: [inception_date, start_date, effective_date]}
+  policy_end: {type: "date", synonyms: [expiry_date, end_date, maturity_date]}
+  claim_date: {type: "date", synonyms: [loss_date, incident_date, date_of_loss, report_date]}
+  product_line: {type: "category", synonyms: [line_of_business, lob, product, policy_type, cover_type]}
+  fraud_flag: {type: "bool", synonyms: [fraud, fraud_reported, is_fraud, suspicious]}
+  renewed: {type: "bool", synonyms: [renewal, is_renewed, renewal_flag, retained]}
+  claim_status: {type: "category", synonyms: [status, settlement_status]}
+  age: {type: "numeric", synonyms: [insured_age, driver_age, age_of_insured]}
+  vehicle_age: {type: "numeric", synonyms: [car_age]}
+  region: {type: "category", synonyms: [state, zone, territory]}
+
+kpis:
+  - {name: "loss_ratio", title: "Loss ratio", formula: "sum(claim_amount) / sum(premium)", unit: "ratio", direction: "lower_is_better", description: "Claims incurred over premiums earned"}
+  - {name: "claim_frequency", title: "Claim frequency (claims per policy)", formula: "n_unique(claim_id) / n_unique(policy_id)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "claim_severity", title: "Claim severity (average claim)", formula: "sum(claim_amount) / n_unique(claim_id)", unit: "currency", direction: "lower_is_better"}
+  - {name: "average_premium", title: "Average premium", formula: "mean(premium)", unit: "currency"}
+  - {name: "renewal_rate", title: "Renewal / retention rate", formula: "share(renewed)", unit: "ratio", direction: "higher_is_better"}
+  - {name: "fraud_rate", title: "Suspected fraud rate", formula: "share(fraud_flag)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "premium_to_cover", title: "Premium rate (premium per sum insured)", formula: "sum(premium) / sum(sum_insured)", unit: "ratio"}
+  - {name: "policies", title: "Policies", formula: "n_unique(policy_id)", unit: "count"}
+
+rules:
+  - {name: "premium_positive", check: "premium > 0", severity: "high"}
+  - {name: "claim_not_negative", check: "claim_amount >= 0", severity: "high"}
+  - {name: "claim_within_cover", check: "claim_amount <= sum_insured * 1.01", severity: "medium", message: "Claim above the sum insured"}
+  - {name: "claim_within_policy_period", check: "claim_date >= policy_start and claim_date <= policy_end", severity: "high", message: "Loss outside the policy period"}
+  - {name: "end_after_start", check: "policy_end > policy_start", severity: "high"}
+
+recipes:
+  - {name: "premium_rate", kind: "ratio", params: {numerator: premium, denominator: sum_insured}}
+  - {name: "claim_to_premium", kind: "ratio", params: {numerator: claim_amount, denominator: premium}}
+  - {name: "holder_claims", kind: "entity_aggregates", params: {entity: policyholder_id, value: claim_amount, aggs: [count, sum, mean]}, description: "Claim history per policyholder"}
+  - {name: "days_to_claim", kind: "tenure", params: {start: policy_start, end: claim_date}, description: "Early claims after inception are a fraud signal"}
+
+use_cases:
+  - {name: "claim_fraud", title: "Claim fraud detection", task: "binary", target: "fraud_flag", requires: [claim_amount], models: [gradient boosting, anomaly detection, network analysis], metrics: [pr_auc, precision_at_k, savings]}
+  - {name: "claim_severity_prediction", title: "Claim severity prediction", task: "regression", target: "claim_amount", models: [Tweedie / gamma GLM, gradient boosting], metrics: [rmse, gini on losses]}
+  - {name: "renewal_prediction", title: "Renewal / lapse prediction", task: "binary", target: "renewed", requires: [premium], models: [gradient boosting], metrics: [roc_auc, recall_at_k]}
+  - {name: "risk_pricing", title: "Risk-based pricing (pure premium)", task: "regression", requires: [premium, sum_insured], models: [Poisson frequency x gamma severity GLM, Tweedie gradient boosting], metrics: [deviance, double-lift chart]}
+  - {name: "claim_triage", title: "Claim triage / fast-track", task: "multiclass", target: "claim_status", models: [gradient boosting], metrics: [f1_macro]}
+
+charts:
+  - {name: "loss_by_line", chart: "bar", x: "product_line", y: "claim_amount", agg: "sum", title: "Claims by line of business"}
+  - {name: "claims_trend", chart: "line", x: "claim_date", y: "claim_amount", agg: "sum", title: "Claims over time"}
+
+decisions:
+  - {when: "a claim's fraud score is high, action: route to the special investigations unit; fast-track low-risk claims"}
+  - {when: "loss ratio of a segment exceeds the target", action: "re-price, tighten underwriting or change deductibles"}
+
+glossary:
+  - {term: "Premium", section: "fundamentals", definition: "The price paid for insurance cover.", columns: [premium]}
+  - {term: "Underwriting", section: "processes", definition: "Evaluating a risk and deciding cover, terms and price."}
+  - {term: "Claim", section: "entities", definition: "A request for payment under a policy after a loss."}
+  - {term: "Policy", section: "entities", definition: "The contract defining cover, exclusions, limits and premium."}
+  - {term: "Deductible", section: "data_fields", definition: "The part of a loss the insured pays first (excess)."}
+  - {term: "Sum insured", section: "data_fields", definition: "Maximum amount payable under a policy."}
+  - {term: "Exclusion", section: "fundamentals", definition: "A risk the policy does not cover."}
+  - {term: "Earned premium", section: "financial", definition: "The part of written premium for the period of cover already elapsed."}
+  - {term: "Written premium", section: "financial", definition: "Premium on policies issued in a period."}
+  - {term: "IBNR", full_form: "Incurred but not reported", section: "financial", definition: "Reserve for losses that occurred but haven't been reported."}
+  - {term: "Loss ratio", section: "kpis", definition: "Incurred losses over earned premium.", kpis: [loss_ratio]}
+  - {term: "Combined ratio", section: "kpis", definition: "Loss ratio plus expense ratio; below 100% means an underwriting profit."}
+  - {term: "Expense ratio", section: "kpis", definition: "Underwriting expenses over premium."}
+  - {term: "Claim frequency", section: "kpis", definition: "Claims per exposure unit.", kpis: [claim_frequency]}
+  - {term: "Claim severity", section: "kpis", definition: "Average cost per claim.", kpis: [claim_severity]}
+  - {term: "Exposure", section: "statistics", definition: "The unit of risk (policy-years, vehicle-years) used as a model offset."}
+  - {term: "Pure premium", section: "statistics", definition: "Expected loss per exposure - frequency x severity."}
+  - {term: "Tweedie distribution", section: "statistics", definition: "Distribution with a point mass at zero, used for insurance losses."}
+  - {term: "GLM", full_form: "Generalised linear model", section: "machine_learning", definition: "The traditional pricing model (Poisson frequency, gamma severity)."}
+  - {term: "Telematics pricing", section: "advanced", definition: "Usage-based insurance priced from driving behaviour data."}
+  - {term: "Loss development triangle", section: "forecasting_optimization", definition: "Claims by accident period and development age, used for reserving (chain ladder)."}
+  - {term: "Reinsurance", section: "risk_compliance", definition: "Insurance bought by insurers to cap their own losses."}
+  - {term: "Solvency II", section: "risk_compliance", definition: "EU capital and risk regime for insurers."}
+  - {term: "IFRS 17", section: "risk_compliance", definition: "Accounting standard for insurance contracts."}
+  - {term: "Double-lift chart", section: "evaluation_metrics", definition: "Compares two pricing models by sorting on their ratio and plotting actual loss."}
+  - {term: "SIU", full_form: "Special investigations unit", section: "decisions", definition: "Team investigating suspected fraudulent claims."}

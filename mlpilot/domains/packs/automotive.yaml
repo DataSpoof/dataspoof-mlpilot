@@ -1,0 +1,80 @@
+name: automotive
+title: Automotive
+version: "1.0"
+group: Industrial and supply chain
+description: Vehicle makers, dealers and aftersales - vehicles, components, dealer sales, service visits, warranty claims and recalls.
+aliases: [auto, vehicles, cars, oem, dealership, aftersales, ev, connected_car]
+
+concepts:
+  vin: {key: true, type: "id", synonyms: [vehicle_id, chassis_no, vin_number, car_id]}
+  model: {key: true, type: "category", synonyms: [vehicle_model, model_name, variant, trim]}
+  dealer_id: {type: "id", synonyms: [dealer, dealership, outlet_id]}
+  component: {type: "category", synonyms: [part, part_number, component_code, system]}
+  mileage_km: {key: true, type: "numeric", synonyms: [odometer, mileage, km_driven, kms, odometer_reading]}
+  vehicle_age_months: {type: "numeric", synonyms: [age_months, months_in_service, vehicle_age]}
+  warranty_claim: {key: true, type: "bool", synonyms: [claim_flag, warranty_flag, has_claim]}
+  claim_cost: {type: "numeric", synonyms: [warranty_cost, repair_cost, claim_amount]}
+  sale_price: {type: "numeric", synonyms: [price, ex_showroom_price, transaction_price]}
+  sale_date: {type: "date", synonyms: [delivery_date, registration_date, invoice_date]}
+  service_date: {type: "date", synonyms: [visit_date, repair_date, job_card_date]}
+  service_hours: {type: "numeric", synonyms: [labour_hours, repair_time, turnaround_hours]}
+  fault_code: {type: "category", synonyms: [dtc, diagnostic_code, failure_code]}
+  battery_soh: {type: "numeric", synonyms: [state_of_health, soh]}
+  fuel_type: {type: "category", synonyms: [powertrain, engine_type]}
+
+kpis:
+  - {name: "warranty_claim_rate", title: "Warranty claim rate", formula: "share(warranty_claim)", unit: "ratio", direction: "lower_is_better"}
+  - {name: "warranty_cost_per_vehicle", title: "Warranty cost per vehicle", formula: "sum(claim_cost) / n_unique(vin)", unit: "currency", direction: "lower_is_better"}
+  - {name: "average_sale_price", title: "Average transaction price", formula: "mean(sale_price)", unit: "currency"}
+  - {name: "vehicles", title: "Vehicles", formula: "n_unique(vin)", unit: "count"}
+  - {name: "average_service_time", title: "Average service turnaround (hours)", formula: "mean(service_hours)", unit: "hours", direction: "lower_is_better"}
+  - {name: "claims_per_1000_km", title: "Claims per 1000 km", formula: "sum(if_else(warranty_claim, 1, 0)) / sum(mileage_km) * 1000", unit: "ratio"}
+
+rules:
+  - {name: "mileage_not_negative", check: "mileage_km >= 0", severity: "high"}
+  - {name: "mileage_plausible", check: "mileage_km < 2000000", severity: "low"}
+  - {name: "service_after_sale", check: "service_date >= sale_date", severity: "medium"}
+  - {name: "soh_in_range", check: "battery_soh >= 0 and battery_soh <= 100", severity: "medium"}
+
+recipes:
+  - {name: "km_per_month", kind: "formula", params: {formula: "mileage_km / vehicle_age_months"}, description: "Usage intensity"}
+  - {name: "vehicle_service_history", kind: "entity_aggregates", params: {entity: vin, value: service_hours, aggs: [count, sum]}}
+  - {name: "days_since_last_service", kind: "time_since_last", params: {entity: vin, date: service_date}}
+  - {name: "model_claims", kind: "entity_aggregates", params: {entity: model, value: claim_cost, aggs: [mean, sum]}}
+
+use_cases:
+  - {name: "warranty_prediction", title: "Warranty claim prediction", task: "binary", target: "warranty_claim", requires: [mileage_km], models: [gradient boosting, survival], metrics: [roc_auc, pr_auc]}
+  - {name: "predictive_maintenance", title: "Component failure prediction", task: "binary", requires: [vin, fault_code], models: [gradient boosting on telematics], metrics: [recall, lead time]}
+  - {name: "price_prediction", title: "Vehicle price / residual value", task: "regression", target: "sale_price", requires: [model, mileage_km], models: [gradient boosting], metrics: [mape, rmse]}
+  - {name: "demand_forecasting", title: "Model / variant demand forecasting", task: "forecasting", requires: [model, sale_date], models: [Forecaster], metrics: [wape]}
+  - {name: "early_warning", title: "Field-quality early warning", task: "anomaly", requires: [component, claim_cost], models: [statistical process control on claim rates], metrics: [detection lead time]}
+
+charts:
+  - {name: "claims_by_model", chart: "bar", x: "model", y: "claim_cost", agg: "sum", title: "Warranty cost by model"}
+  - {name: "sales_trend", chart: "line", x: "sale_date", y: "sale_price", agg: "count", title: "Units sold over time"}
+
+decisions:
+  - {when: "a component's claim rate rises above its control limit, action: open a field-quality investigation and consider a recall"}
+  - {when: "a vehicle's failure risk is high, action: invite the owner for a proactive service visit"}
+
+glossary:
+  - {term: "VIN", full_form: "Vehicle identification number", section: "entities", definition: "The unique 17-character vehicle identifier.", columns: [vin]}
+  - {term: "OEM", full_form: "Original equipment manufacturer", section: "fundamentals", definition: "The vehicle maker."}
+  - {term: "Tier 1 supplier", section: "fundamentals", definition: "Supplies systems directly to the OEM."}
+  - {term: "DTC", full_form: "Diagnostic trouble code", section: "data_fields", definition: "Fault code reported by the vehicle's computer (OBD-II)."}
+  - {term: "OBD-II", full_form: "On-board diagnostics", section: "data_engineering", definition: "Standard vehicle diagnostics interface."}
+  - {term: "CAN bus", full_form: "Controller area network", section: "data_engineering", definition: "In-vehicle network carrying sensor and control messages."}
+  - {term: "Warranty claim", section: "entities", definition: "A repair paid by the maker under warranty."}
+  - {term: "Recall", section: "risk_compliance", definition: "Mandatory correction of a safety defect in vehicles already sold."}
+  - {term: "PPM", full_form: "Parts per million", section: "kpis", definition: "Defective parts per million supplied."}
+  - {term: "IPTV", full_form: "Incidents per thousand vehicles", section: "kpis", definition: "Warranty incidents per 1000 vehicles in service."}
+  - {term: "Residual value", section: "financial", definition: "Expected resale value at the end of a lease.", use_cases: [price_prediction]}
+  - {term: "Days supply", section: "kpis", definition: "Dealer stock over the daily sales rate."}
+  - {term: "Job card", section: "processes", definition: "The work order of a service visit."}
+  - {term: "APQP", full_form: "Advanced product quality planning", section: "processes", definition: "Automotive product development quality framework."}
+  - {term: "PPAP", full_form: "Production part approval process", section: "risk_compliance", definition: "Supplier part approval before series production."}
+  - {term: "IATF 16949", section: "risk_compliance", definition: "Automotive quality management standard."}
+  - {term: "State of health", section: "data_fields", definition: "Remaining battery capacity relative to new (EVs).", columns: [battery_soh]}
+  - {term: "Weibull analysis", section: "statistics", definition: "Failure-time distribution used for reliability and warranty forecasting."}
+  - {term: "ADAS", full_form: "Advanced driver-assistance systems", section: "deep_learning", definition: "Perception and control features using vision and radar models."}
+  - {term: "Connected car data", section: "advanced", definition: "Telematics streams enabling usage-based services and predictive maintenance."}

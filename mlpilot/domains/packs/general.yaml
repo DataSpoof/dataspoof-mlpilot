@@ -1,0 +1,136 @@
+name: general
+title: General data science
+version: "1.0"
+group: Shared
+description: Terminology every data scientist, data analyst and ML engineer uses, whatever the industry. Shown alongside each domain's own glossary.
+detectable: false
+aliases: [data_science, common, shared]
+
+glossary:
+  # statistics
+  - {term: "Mean", section: "statistics", definition: "Sum of values divided by their count."}
+  - {term: "Median", section: "statistics", definition: "The middle value; robust to outliers."}
+  - {term: "Standard deviation", section: "statistics", definition: "Typical distance of values from the mean."}
+  - {term: "Variance", section: "statistics", definition: "Squared standard deviation."}
+  - {term: "Percentile", section: "statistics", definition: "Value below which a given share of observations fall."}
+  - {term: "IQR", full_form: "Interquartile range", section: "statistics", definition: "Q3 minus Q1; used for outlier fences (1.5 x IQR)."}
+  - {term: "Skewness", section: "statistics", definition: "Asymmetry of a distribution."}
+  - {term: "Kurtosis", section: "statistics", definition: "Heaviness of a distribution's tails."}
+  - {term: "Correlation", section: "statistics", definition: "Strength of linear (Pearson) or monotone (Spearman) association."}
+  - {term: "Hypothesis test", section: "statistics", definition: "Checks whether data are consistent with a null hypothesis."}
+  - {term: "p-value", section: "statistics", definition: "Probability of data at least as extreme as observed if the null hypothesis were true."}
+  - {term: "Confidence interval", section: "statistics", definition: "Range that contains the true value with a stated frequency over repeated samples."}
+  - {term: "t-test", section: "statistics", definition: "Compares means of two groups."}
+  - {term: "Chi-square test", section: "statistics", definition: "Tests independence of categorical variables."}
+  - {term: "ANOVA", full_form: "Analysis of variance", section: "statistics", definition: "Compares means across several groups."}
+  - {term: "Statistical power", section: "statistics", definition: "Probability a test detects a real effect."}
+  - {term: "Multiple testing", section: "statistics", definition: "Inflation of false positives when running many tests (Bonferroni, FDR)."}
+  - {term: "Simpson's paradox", section: "statistics", definition: "A trend reverses when data are split into groups."}
+  - {term: "Causal inference", section: "statistics", definition: "Estimating effects of interventions, not just associations."}
+  - {term: "Stationarity", section: "statistics", definition: "A time series whose statistical properties don't change over time."}
+  - {term: "Autocorrelation", section: "statistics", definition: "Correlation of a series with its own past values."}
+  # data engineering
+  - {term: "ETL", full_form: "Extract transform load", section: "data_engineering", definition: "Moving data from sources into a warehouse with transformations."}
+  - {term: "ELT", full_form: "Extract load transform", section: "data_engineering", definition: "Loading raw data first and transforming inside the warehouse."}
+  - {term: "Data lake", section: "data_engineering", definition: "Storage of raw data in open formats."}
+  - {term: "Data warehouse", section: "data_engineering", definition: "Structured analytical database."}
+  - {term: "Lakehouse", section: "data_engineering", definition: "Data lake with warehouse features (ACID tables, Delta / Iceberg)."}
+  - {term: "Star schema", section: "data_engineering", definition: "Fact table joined to dimension tables."}
+  - {term: "Fact table", section: "data_engineering", definition: "Table of events or measurements (sales lines, readings)."}
+  - {term: "Dimension table", section: "data_engineering", definition: "Descriptive attributes (product, customer, date)."}
+  - {term: "Data contract", section: "data_engineering", definition: "Agreed schema and quality rules between data producers and consumers."}
+  - {term: "Data lineage", section: "data_engineering", definition: "Where data came from and how it was transformed."}
+  - {term: "Schema drift", section: "data_engineering", definition: "Columns or types changing in incoming data."}
+  - {term: "Incremental load", section: "data_engineering", definition: "Loading only new or changed records."}
+  - {term: "Partitioning", section: "data_engineering", definition: "Splitting tables by a key (date) for faster queries."}
+  - {term: "Data quality dimensions", section: "data_engineering", definition: "Completeness, validity, consistency, uniqueness, timeliness and accuracy."}
+  - {term: "Feature store", section: "data_engineering", definition: "Shared, versioned features served consistently for training and inference."}
+  # feature engineering
+  - {term: "One-hot encoding", section: "feature_engineering", definition: "One binary column per category."}
+  - {term: "Target encoding", section: "feature_engineering", definition: "Replacing a category with the (cross-fitted) mean target."}
+  - {term: "Imputation", section: "feature_engineering", definition: "Filling missing values (mean, median, KNN, model-based)."}
+  - {term: "Scaling", section: "feature_engineering", definition: "Putting features on comparable ranges (standard, min-max, robust)."}
+  - {term: "Binning", section: "feature_engineering", definition: "Grouping a numeric variable into intervals."}
+  - {term: "Interaction feature", section: "feature_engineering", definition: "A feature combining two others (product, ratio)."}
+  - {term: "Lag feature", section: "feature_engineering", definition: "A past value of a time series used as a predictor."}
+  - {term: "Rolling window", section: "feature_engineering", definition: "Statistics over a moving window of recent observations."}
+  - {term: "Embedding", section: "feature_engineering", definition: "Dense vector representation of text, images or categories."}
+  - {term: "Feature selection", section: "feature_engineering", definition: "Keeping the features that matter (filter, wrapper, embedded methods)."}
+  - {term: "Target leakage", section: "feature_engineering", definition: "A feature containing information unavailable at prediction time."}
+  # machine learning
+  - {term: "Supervised learning", section: "machine_learning", definition: "Learning a mapping from features to a known target."}
+  - {term: "Unsupervised learning", section: "machine_learning", definition: "Finding structure without labels (clustering, dimensionality reduction)."}
+  - {term: "Classification", section: "machine_learning", definition: "Predicting a category."}
+  - {term: "Regression", section: "machine_learning", definition: "Predicting a number."}
+  - {term: "Clustering", section: "machine_learning", definition: "Grouping similar records."}
+  - {term: "Anomaly detection", section: "machine_learning", definition: "Finding rare, unusual records."}
+  - {term: "Gradient boosting", section: "machine_learning", definition: "Ensemble of trees fitted sequentially to residuals (LightGBM, XGBoost)."}
+  - {term: "Random forest", section: "machine_learning", definition: "Ensemble of decorrelated decision trees."}
+  - {term: "Logistic regression", section: "machine_learning", definition: "Linear model for class probabilities."}
+  - {term: "Overfitting", section: "machine_learning", definition: "A model memorising training data and failing on new data."}
+  - {term: "Cross-validation", section: "machine_learning", definition: "Rotating train / validation splits to estimate performance."}
+  - {term: "Hyperparameter tuning", section: "machine_learning", definition: "Searching model settings (random, Bayesian)."}
+  - {term: "Class imbalance", section: "machine_learning", definition: "A rare class; needs weights, resampling and the right metrics."}
+  - {term: "Calibration", section: "machine_learning", definition: "Making predicted probabilities match observed frequencies."}
+  - {term: "Explainability", section: "machine_learning", definition: "Why a model predicts what it predicts (SHAP, permutation importance)."}
+  - {term: "SHAP", full_form: "Shapley additive explanations", section: "machine_learning", definition: "Feature contributions per prediction from game theory."}
+  - {term: "Concept drift", section: "machine_learning", definition: "The relationship between features and target changes over time."}
+  - {term: "Data drift", section: "machine_learning", definition: "Input distributions change over time."}
+  - {term: "Conformal prediction", section: "machine_learning", definition: "Prediction sets or intervals with guaranteed coverage."}
+  # deep learning
+  - {term: "Neural network", section: "deep_learning", definition: "Layers of learned linear maps and non-linearities."}
+  - {term: "CNN", full_form: "Convolutional neural network", section: "deep_learning", definition: "Network for grid data such as images."}
+  - {term: "RNN", full_form: "Recurrent neural network", section: "deep_learning", definition: "Network for sequences (LSTM, GRU)."}
+  - {term: "Transformer", section: "deep_learning", definition: "Attention-based architecture behind modern language and vision models."}
+  - {term: "Transfer learning", section: "deep_learning", definition: "Fine-tuning a model pretrained on a large dataset."}
+  - {term: "Fine-tuning", section: "deep_learning", definition: "Continuing training of a pretrained model on task data."}
+  - {term: "LLM", full_form: "Large language model", section: "deep_learning", definition: "A transformer trained on large text corpora."}
+  - {term: "RAG", full_form: "Retrieval-augmented generation", section: "deep_learning", definition: "An LLM answering from retrieved documents."}
+  - {term: "Autoencoder", section: "deep_learning", definition: "Network learning to reconstruct inputs; used for compression and anomalies."}
+  # forecasting / optimisation
+  - {term: "Time-series forecasting", section: "forecasting_optimization", definition: "Predicting future values from history and drivers."}
+  - {term: "Seasonality", section: "forecasting_optimization", definition: "Repeating patterns (daily, weekly, yearly)."}
+  - {term: "Trend", section: "forecasting_optimization", definition: "Long-term increase or decrease."}
+  - {term: "Backtesting", section: "forecasting_optimization", definition: "Evaluating forecasts on rolling historical origins."}
+  - {term: "Linear programming", section: "forecasting_optimization", definition: "Optimising a linear objective under linear constraints."}
+  - {term: "Simulation", section: "forecasting_optimization", definition: "Modelling a system's behaviour under uncertainty (Monte Carlo)."}
+  # evaluation metrics
+  - {term: "Accuracy", section: "evaluation_metrics", definition: "Share of correct predictions; misleading with imbalance."}
+  - {term: "Precision", section: "evaluation_metrics", definition: "Share of predicted positives that are correct."}
+  - {term: "Recall", section: "evaluation_metrics", definition: "Share of actual positives found."}
+  - {term: "F1 score", section: "evaluation_metrics", definition: "Harmonic mean of precision and recall."}
+  - {term: "ROC-AUC", section: "evaluation_metrics", definition: "Probability a random positive scores above a random negative."}
+  - {term: "PR-AUC", section: "evaluation_metrics", definition: "Area under the precision-recall curve; better for rare positives."}
+  - {term: "Log loss", section: "evaluation_metrics", definition: "Penalises confident wrong probabilities."}
+  - {term: "Brier score", section: "evaluation_metrics", definition: "Mean squared error of probabilities."}
+  - {term: "RMSE", full_form: "Root mean squared error", section: "evaluation_metrics", definition: "Square root of average squared errors."}
+  - {term: "MAE", full_form: "Mean absolute error", section: "evaluation_metrics", definition: "Average absolute error."}
+  - {term: "MAPE", full_form: "Mean absolute percentage error", section: "evaluation_metrics", definition: "Average absolute error relative to actuals; undefined at zero."}
+  - {term: "R squared", section: "evaluation_metrics", definition: "Share of variance explained."}
+  - {term: "Silhouette score", section: "evaluation_metrics", definition: "Cluster cohesion vs separation (-1 to 1)."}
+  - {term: "Lift", section: "evaluation_metrics", definition: "Response rate in a targeted group over the average."}
+  # risk / compliance
+  - {term: "PII", full_form: "Personally identifiable information", section: "risk_compliance", definition: "Data that identifies a person; mask or minimise it."}
+  - {term: "GDPR", full_form: "General Data Protection Regulation", section: "risk_compliance", definition: "EU personal-data law (lawful basis, minimisation, rights)."}
+  - {term: "Model card", section: "risk_compliance", definition: "Documentation of a model's purpose, data, performance and limits."}
+  - {term: "Fairness", section: "risk_compliance", definition: "Comparable model outcomes and errors across groups."}
+  - {term: "Model risk", section: "risk_compliance", definition: "Potential harm from wrong or misused models."}
+  - {term: "Differential privacy", section: "risk_compliance", definition: "Guarantee that results reveal little about any individual."}
+  # reporting
+  - {term: "Dashboard", section: "reporting", definition: "Visual summary of KPIs for monitoring."}
+  - {term: "KPI", full_form: "Key performance indicator", section: "reporting", definition: "A measure tied to a business objective."}
+  - {term: "Cohort chart", section: "reporting", definition: "Metric by group and period since start."}
+  - {term: "Funnel chart", section: "reporting", definition: "Drop-off across sequential stages."}
+  - {term: "Data storytelling", section: "reporting", definition: "Explaining insights with narrative and visuals."}
+  # decisions
+  - {term: "Decision threshold", section: "decisions", definition: "Score above which an action is taken; set from costs and capacity."}
+  - {term: "Expected value", section: "decisions", definition: "Probability-weighted payoff of a decision."}
+  - {term: "Human in the loop", section: "decisions", definition: "People review or approve model-driven actions."}
+  - {term: "A/B testing", section: "decisions", definition: "Randomised comparison to validate a decision's impact."}
+  # MLOps / advanced
+  - {term: "MLOps", section: "advanced", definition: "Practices for deploying, monitoring and maintaining ML in production."}
+  - {term: "Model registry", section: "advanced", definition: "Versioned store of models with stages and approvals."}
+  - {term: "Shadow deployment", section: "advanced", definition: "Running a new model on live traffic without acting on its output."}
+  - {term: "Canary release", section: "advanced", definition: "Sending a small share of traffic to a new model first."}
+  - {term: "Retraining", section: "advanced", definition: "Refitting a model on fresh data when performance or data drift."}
+  - {term: "Reproducibility", section: "advanced", definition: "Re-creating a result from versioned data, code, configuration and seeds."}

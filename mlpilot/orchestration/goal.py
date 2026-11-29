@@ -60,6 +60,8 @@ class Goal:
     monitor: bool = True
     seed: int = 0
     description: str = ""
+    domain: str | None = None                  # industry pack (retail, banking, ...) or "auto": KPIs, rules, report
+    max_rule_violations: float | None = None   # gate: max share of rows breaking a high-severity business rule
 
     # ── construction ────────────────────────────────────────────────────────
     @classmethod
@@ -120,6 +122,14 @@ class Goal:
                 problems.append(f"{limit} must be positive")
         if self.max_membership_auc is not None and not 0.5 <= float(self.max_membership_auc) <= 1:
             problems.append("max_membership_auc is an attack AUC between 0.5 (no leakage) and 1")
+        if self.max_rule_violations is not None and not 0 <= float(self.max_rule_violations) <= 1:
+            problems.append("max_rule_violations is a share of rows between 0 and 1")
+        if self.domain and self.domain != "auto":
+            try:
+                from ..domains import load_domain
+                load_domain(self.domain)
+            except KeyError:
+                problems.append(f"unknown domain {self.domain!r} (see mlpilot.domains.list_domains())")
         if self.min_quality is not None and not 0 <= float(self.min_quality) <= 100:
             problems.append("min_quality is a 0-100 score")
         if not isinstance(self.approvals, dict) or any(int(n) < 0 for n in self.approvals.values()):
@@ -181,7 +191,27 @@ def _rules(text: str, data: str | None) -> dict:
         out["group"] = m.group(1)
     if re.search(r"\b(classif|churn|fraud|whether|yes/no|binary)\w*", low):
         out.setdefault("task", "auto")
+    dom = _domain_in(low)
+    if dom:
+        out["domain"] = dom
     return out
+
+
+def _domain_in(low: str) -> str | None:
+    """An industry named in the request ("for our retail stores", "a banking dataset")."""
+    try:
+        from ..domains import list_domains, load_domain
+        from ..domains.core import _norm
+    except Exception:                              # pragma: no cover
+        return None
+    words = _norm(low)
+    for name in list_domains()["domain"].to_list():
+        pack = load_domain(name)
+        for w in [pack.name, *pack.aliases]:
+            w = _norm(w)
+            if len(w) >= 4 and re.search(rf"(^|_){re.escape(w)}(_|$)", words):
+                return pack.name
+    return None
 
 
 def _llm_draft(text: str, model: str) -> dict:

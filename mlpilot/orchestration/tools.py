@@ -157,6 +157,28 @@ def _quality(ctx: RunContext) -> dict:
     return out
 
 
+@register_tool("domain_analysis", "Apply the industry pack: map columns to business concepts, compute KPIs, check business "
+                                  "rules and recommend use cases; stop if high-severity rules break too often",
+               goal_fields=("domain", "max_rule_violations", "description"))
+def _domain(ctx: RunContext) -> dict:
+    from ..domains import analyze
+    g, df = ctx.goal, ctx.get("data")
+    rep = analyze(df, None if g.domain == "auto" else g.domain, text=g.description)
+    (ctx.art / "domain_report.md").write_text(rep.to_markdown(), encoding="utf-8")
+    kpis = {r["kpi"]: r["value"] for r in rep.kpis.filter(pl.col("status") == "ok").iter_rows(named=True)}
+    high = rep.violations.filter(pl.col("severity") == "high")
+    out = {"domain": rep.domain, "confidence": rep.confidence, "kpis": kpis,
+           "needs_confirmation": rep.mapping.needs_confirmation,
+           "violations": {r["rule"]: r["violations"] for r in rep.violations.iter_rows(named=True)},
+           "use_cases": rep.use_cases.filter(pl.col("feasible"))["use_case"].to_list() if rep.use_cases.height else []}
+    if g.max_rule_violations is not None and high.height:
+        worst = high.sort("share", descending=True).row(0, named=True)
+        if worst["share"] > g.max_rule_violations:
+            raise GateFailed(f"Business rule {worst['rule']!r} fails on {worst['share']:.1%} of rows "
+                             f"(limit {g.max_rule_violations:.1%})", out)
+    return out
+
+
 @register_tool("split", "Leak-checked train/test split (stratified, grouped or by time)", goal_fields=("target", "test_size", "group", "time", "seed"))
 def _split(ctx: RunContext) -> dict:
     from ..splitting import split_data
