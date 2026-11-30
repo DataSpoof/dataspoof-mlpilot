@@ -5,12 +5,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dataspoof-mlpilot-hub"
-version = "2.4.0"
+version = "2.4.1"
 description = "MLPilot hub: The MLPilot Hub / Command Center web platform"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
-dependencies = ["dataspoof-mlpilot[server]==2.4.0"]
+dependencies = ["dataspoof-mlpilot[server]==2.4.1"]
 
 [project.urls]
 Homepage = "https://github.com/DataSpoof/dataspoof-mlpilot"

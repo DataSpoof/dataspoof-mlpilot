@@ -5,12 +5,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dataspoof-mlpilot-tabular"
-version = "2.4.0"
+version = "2.4.1"
 description = "MLPilot tabular: Tabular data science: ingestion connectors, EDA dashboard, AutoML model families, SHAP"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
-dependencies = ["dataspoof-mlpilot[automl,explain,excel,sql,dashboard]==2.4.0"]
+dependencies = ["dataspoof-mlpilot[automl,explain,excel,sql,dashboard]==2.4.1"]
 
 [project.urls]
 Homepage = "https://github.com/DataSpoof/dataspoof-mlpilot"

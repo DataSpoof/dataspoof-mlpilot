@@ -94,6 +94,7 @@ def test_full_interactive_flow(tmp_path, monkeypatch, answers):
     titanic = ROOT / "titanic.csv"
     if not titanic.exists():
         pytest.skip("titanic.csv not available")
+    pytest.importorskip("plotly")                     # the EDA dashboard needs [dashboard]
     monkeypatch.chdir(tmp_path)
     df = cleaning.load_data(str(titanic))
     # spelling columns: skip; categorical spelling: no; target: Survived; balancing: skip

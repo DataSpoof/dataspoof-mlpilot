@@ -36,6 +36,9 @@ _SHORT_NAMES = {"neg_root_mean_squared_error": "rmse", "neg_mean_squared_error":
                 "neg_mean_absolute_percentage_error": "mape", "neg_log_loss": "log_loss"}
 
 
+_LONG_NAMES = {short: long for long, short in _SHORT_NAMES.items()}     # metric="mae" works like the label
+
+
 def _metric_label(metric: str) -> str:
     return _SHORT_NAMES.get(metric, metric[4:] if metric.startswith("neg_") else metric)
 
@@ -308,7 +311,7 @@ class AutoML:
         else:
             self.classes_ = None
             y = y_raw.cast(pl.Float64).to_numpy()
-        self.metric_ = self.metric or DEFAULT_METRICS[info.task]
+        self.metric_ = _LONG_NAMES.get(self.metric, self.metric) if self.metric else DEFAULT_METRICS[info.task]
         self.class_weight_ = None
         if self.is_classification and self.imbalance:
             share = np.bincount(y).min() / len(y)

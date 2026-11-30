@@ -86,10 +86,14 @@ def _fingerprint(df: pl.DataFrame) -> dict:
         "schema_hash": hashlib.sha256(json.dumps(list(schema.items())).encode()).hexdigest()[:16],
         "content_hash": None,
     }
+    if not df.width:                       # no columns: nothing to hash (older Polars panics on it)
+        return fp
     try:  # order-independent; stable for a given Polars version
         hashes = df.hash_rows().to_numpy()
         fp["content_hash"] = f"{int(np.sum(hashes, dtype=np.uint64)):016x}"
-    except Exception:
+    except (KeyboardInterrupt, SystemExit):
+        raise
+    except BaseException:                  # a Rust panic (pyo3 PanicException) is not an Exception
         pass
     return fp
 

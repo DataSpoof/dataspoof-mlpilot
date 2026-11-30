@@ -228,7 +228,7 @@ def test_text_embeddings_dtypes(tmp_path):
     rng = np.random.default_rng(0)
     words = "fast slow great awful delivery product refund support friendly broken price quality".split()
     df = pl.DataFrame({"review": [" ".join(rng.choice(words, 8)) for _ in range(300)]})
-    for dtype, pl_type in (("float32", pl.Float32), ("float16", pl.Float16), ("int8", pl.Int8)):
+    for dtype, pl_type in (("float32", pl.Float32), ("float16", getattr(pl, "Float16", pl.Float32)), ("int8", pl.Int8)):
         pipe = ac.Pipeline([ac.TextEmbeddings(columns=["review"], n_components=8, dtype=dtype)]).fit(df)
         out = pipe.transform(df)
         assert out.schema["review_emb0"] == pl_type

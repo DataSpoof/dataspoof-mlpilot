@@ -27,3 +27,4 @@ site/
 
 # outputs written when the example notebooks are run
 examples/*_outputs/
+examples/output/

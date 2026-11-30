@@ -5,12 +5,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dataspoof-mlpilot-vision"
-version = "2.4.0"
+version = "2.4.1"
 description = "MLPilot vision: Computer vision: image audits and features, conditions, faces, licence plates, OCR"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
-dependencies = ["dataspoof-mlpilot[image,vision,ocr]==2.4.0"]
+dependencies = ["dataspoof-mlpilot[image,vision,ocr]==2.4.1"]
 
 [project.urls]
 Homepage = "https://github.com/DataSpoof/dataspoof-mlpilot"

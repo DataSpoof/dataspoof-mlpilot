@@ -171,3 +171,13 @@ def test_titanic_end_to_end():
     df = pl.read_csv(path, infer_schema_length=10000)
     model = ac.AutoML("Survived", **FAST).fit(df.head(700))
     assert model.evaluate(df.tail(191))["roc_auc"] > 0.8
+
+
+def test_short_metric_names_are_accepted():
+    """metric="mae" / "rmse" work like the labels AutoML prints (sklearn wants neg_mean_absolute_error)."""
+    from sklearn.datasets import make_regression
+    X, y = make_regression(n_samples=120, n_features=3, noise=5, random_state=0)
+    df = pl.DataFrame(X, schema=list("abc")).with_columns(pl.Series("y", y))
+    for short, long in (("mae", "neg_mean_absolute_error"), ("rmse", "neg_root_mean_squared_error")):
+        m = ac.AutoML("y", metric=short, time_budget=5, max_trials=1, include=["ridge"], cv=3, verbose=False).fit(df)
+        assert m.metric_ == long

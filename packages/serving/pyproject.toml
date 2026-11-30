@@ -5,12 +5,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dataspoof-mlpilot-serving"
-version = "2.4.0"
+version = "2.4.1"
 description = "MLPilot serving: Production serving: WSGI servers, ONNX export, safe formats, model signing"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
-dependencies = ["dataspoof-mlpilot[serve,onnx,skops,signing]==2.4.0"]
+dependencies = ["dataspoof-mlpilot[serve,onnx,skops,signing]==2.4.1"]
 
 [project.urls]
 Homepage = "https://github.com/DataSpoof/dataspoof-mlpilot"

@@ -56,93 +56,176 @@ and **Production** (deployment, monitoring, reproducibility and governance).
 
 ```bash
 {install}
-```"""), md("## Part 1 · Basic workflow\n\n### 1–2 · Setup and imports")]
+```"""), md("## Part 1 · Basic workflow\n\n### 1–2 · Setup and imports\n\nOn Google Colab or a fresh "
+             "environment the next cell installs MLPilot (it does nothing when a recent version is already installed)."),
+            code(INSTALL.format(spec=install.split("pip install ", 1)[1].strip().strip('"')))]
+
+
+INSTALL = '''import importlib.metadata as _md, os, subprocess, sys
+try:
+    _have = tuple(int(x) for x in _md.version("dataspoof-mlpilot").split(".")[:3])
+except _md.PackageNotFoundError:
+    _have = (0,)
+if _have < (2, 4, 1) and not os.environ.get("MLPILOT_SKIP_INSTALL"):   # missing, or older than this notebook needs
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "--upgrade", "{spec}"])
+    print("Installed - if MLPilot was already imported in this session, restart the runtime.")'''
 
 
 def tabular():
     out = "01_tabular_outputs"
     cells = header(1, "Tabular data end to end", 'pip install "dataspoof-mlpilot[tabular]"',
-                   "A telecom churn table: profile it, apply the telecom industry pack, clean, train with "
-                   "AutoML, explain, save, serve and monitor - the most complete MLPilot workflow.")
+                   "Store-level car-seat sales (`examples/data/Company_Data.csv`, modelled on the classic "
+                   "*Carseats* data, with real-world problems added: a `-` placeholder, category typos, a "
+                   "negative price, missing values and a duplicate row). We take it from raw CSV to a cleaned "
+                   "dataset, an explained and fairness-checked model, deployment artefacts and monitoring - every "
+                   "tabular capability of MLPilot, in order.")
     cells += [code(SETUP.format(out=out)),
-              md("### 3 · Sample data\nA synthetic telecom customer table (churn depends on tenure, charges and contract)."),
-              code('''rng = np.random.default_rng(0)
-n = 2000
-tenure = rng.integers(0, 72, n)
-charges = rng.uniform(20, 115, n).round(2)
-contract = rng.choice(["Month-to-month", "One year", "Two year"], n, p=[0.55, 0.25, 0.2])
-logit = 0.9 - 0.05 * tenure + 0.02 * charges - 1.2 * (contract != "Month-to-month")
-churn = (rng.random(n) < 1 / (1 + np.exp(-logit))).astype(int)
-df = pl.DataFrame({"customerID": [f"C{i:05d}" for i in range(n)], "tenure": tenure, "MonthlyCharges": charges,
-                   "TotalCharges": [f"{c * max(t, 1):,.2f}" for c, t in zip(charges, tenure)],     # numbers stored as text
-                   "Contract": contract.tolist(), "PaymentMethod": rng.choice(["Card", "Bank", "Wallet"], n).tolist(),
-                   "SeniorCitizen": rng.integers(0, 2, n), "Churn": churn})
-df = df.with_columns(pl.when(pl.int_range(n) % 37 == 0).then(None).otherwise(pl.col("MonthlyCharges")).alias("MonthlyCharges"))
-df.write_csv(OUT / "telco.csv")
-df.head()'''),
-              md("### 4 · Inspect and profile"),
-              code('''prof = ac.profile(df)
+              md("""### 3 · Load the data
+
+| Column | Meaning |
+|---|---|
+| `Sales` | unit sales (thousands) at each store - **the target** |
+| `CompPrice` | price charged by the competitor at each location |
+| `Income` | community income level (thousands of dollars) |
+| `Advertising` | local advertising budget (thousands of dollars) |
+| `Population` | population of the region (thousands) |
+| `Pricey` | price the company charges for car seats at the store |
+| `ShelveLoc` | quality of the shelving location: Bad, Medium, Good |
+| `Age`, `Education` | average age and education level of the local population |
+| `Urban`, `US` | whether the store is in an urban area / in the US |
+
+`ac.read` understands files, URLs, databases and cloud storage. On Colab the CSV is downloaded from GitHub."""),
+              code('''local = Path("data/Company_Data.csv")
+source = local if local.exists() else \\
+    "https://raw.githubusercontent.com/DataSpoof/dataspoof-mlpilot/main/examples/data/Company_Data.csv"
+raw = ac.read(source)
+print(raw.shape)
+raw.head()'''),
+              md("### 4 · Profile (EDA)\nTypes, meaning, missing values, distributions, correlations and plain-English insights."),
+              code('''prof = ac.profile(raw)
 print(prof.summary())'''),
-              md("### 5 · Data quality and industry knowledge\nThe telecom pack recognises the columns, computes "
-                 "KPIs (churn rate, ARPU) and checks business rules."),
-              code('''print(ac.check_quality(df).summary(top=5))
-report = ac.domains.analyze(df)
-print(report.summary())'''),
-              md("### 6–7 · Clean and engineer features\n`default_cleaning_pipeline` fixes types (the text "
-                 "numbers), imputes, de-duplicates and drops ID columns; it learns on training data only."),
-              code('''split = ac.split_data(df, "Churn", test_size=0.2, seed=0)
+              md("An interactive HTML dashboard of the same data (univariate, bivariate, correlations):"),
+              code('''ac.generate_dashboard(raw)
+print("dashboard written to output/eda/dashboard.html")'''),
+              md("### 5 · Data quality\nA 0-100 score over completeness, validity, consistency and uniqueness, with the issues found."),
+              code('''quality = ac.check_quality(raw)
+print(quality.summary(top=12))'''),
+              md("### 6 · Industry detection, KPIs and business rules\nMLPilot scores the 25 industry packs. "
+                 "This table has store sales but no order or product IDs, so detection is unsure - and it says so "
+                 "instead of guessing. We pick **retail** ourselves and confirm the column mapping (`Pricey` is "
+                 "our price, not the competitor's)."),
+              code('''for match in ac.domains.detect_domain(raw)[:3]:
+    print(f"{match.title:<30} {match.confidence:.0%}")
+mapping = ac.domains.map_columns(raw, "retail")
+print(mapping.to_frame())
+mapping = mapping.confirm({"unit_price": "Pricey", "revenue": "Sales"})'''),
+              code('''report = ac.domains.analyze(raw, "retail", mapping=mapping)
+print(report.summary())
+print(ac.domains.define("Price elasticity")[0]["definition"])'''),
+              md("### 7 · Clean\nOne reusable pipeline: it learns on this data and replays identically on new data. "
+                 "Each step fixes a problem the quality check found."),
+              code('''clean = ac.Pipeline([
+    {"step": "replace_disguised_missing"},                                   # "-" in Advertising -> missing
+    {"step": "convert_numeric_text"},                                        # Advertising: text -> number
+    {"step": "fuzzy_cluster_categories", "params": {"columns": ["ShelveLoc"], "threshold": 80}},   # Ba -> Bad, Goo -> Good
+    {"step": "normalize_booleans", "params": {"columns": ["Urban", "US"]}},  # Yes / No -> True / False
+    {"step": "drop_duplicates"},                                             # the repeated row
+    {"step": "apply_range_rules", "params": {"rules": {"Pricey": [1, 1000], "CompPrice": [1, 1000]},
+                                             "action": "null"}},             # the negative price -> missing
+], name="company-cleaning")
+data = clean.fit_transform(raw)
+print(clean.report_)
+print(data["ShelveLoc"].value_counts())'''),
+              md("Rows without the target can't be used for training; the remaining gaps are imputed inside the model pipeline."),
+              code('''data = data.filter(pl.col("Sales").is_not_null())
+clean.save(OUT / "cleaning_pipeline.json")
+print(data.shape, "| missing cells left:", sum(data.null_count().row(0)))'''),
+              md("### 8 · Validate\nA data contract (types, ranges, allowed values, nulls) inferred from the clean data and "
+                 "checked against the raw file - every problem we just fixed shows up as a violation."),
+              code('''contract = ac.Contract.infer(data, name="company-data")
+contract.to_yaml(OUT / "contract.yaml")
+result = contract.validate(raw)
+print(result.summary() if hasattr(result, "summary") else result)'''),
+              md("### 9 · Features and leakage\nAutoML engineers features inside its own pipeline (encoding, dates, "
+                 "selection). We check first that no column leaks the target."),
+              code('''print(ac.detect_leakage(data, "Sales").summary())
+features = ac.default_feature_pipeline("Sales").fit(data)
+print(features.transform(data).columns)'''),
+              md("### 10 · Split\nA random 80/20 split (MLPilot also does stratified, grouped and time-based splits with leakage checks)."),
+              code('''split = ac.split_data(data, "Sales", test_size=0.2, seed=0)
 train, test = split.train, split.test
-clean = ac.default_cleaning_pipeline()
-train_clean = clean.fit_transform(train)
-print(train_clean.schema)'''),
-              md("### 8 · Train with AutoML"),
-              code('''model = ac.AutoML("Churn", time_budget=40, verbose=False).fit(train)
+print(split.strategy, train.shape, test.shape)'''),
+              md("### 11 · AutoML\nDetects the task (regression), tries every model family with tuning and an ensemble, keeps the best."),
+              code('''model = ac.AutoML("Sales", time_budget=40, verbose=False).fit(train)
 print(model.summary())'''),
-              md("### 9 · Evaluate and explain"),
-              code('''print(model.evaluate(test))
+              md("### 12 · Evaluate\nHeld-out metrics with bootstrap confidence intervals, the segments where the model "
+                 "is weakest, and prediction intervals with guaranteed coverage."),
+              code('''print(ac.evaluate_model(model, test).summary())
+print(ac.error_analysis(model, test).summary())
+model.predict_interval(test.head(5), coverage=0.9)'''),
+              md("### 13 · Explain"),
+              code('''print(model.explain(test).summary())
 model.feature_importance(test).head(8)'''),
-              md("### 10–11 · Save, load and predict"),
-              code('''model.save(OUT / "churn_model")
-loaded = ac.load_model(OUT / "churn_model")
-loaded.predict_proba(test.head(5))'''),
-              md("## Part 2 · Advanced workflow\n\n### Your own pipeline, metric and model families"),
-              code('''pipe = ac.Pipeline([{"step": "convert_numeric_text"}, {"step": "drop_id_like_columns"},
-                    {"step": "impute_missing", "params": {"numeric_strategy": "median"}},
-                    {"step": "winsorize", "params": {"lower": 0.01, "upper": 0.01}}], target="Churn")
-custom = ac.AutoML("Churn", metric="f1_macro", include=["logistic_regression", "random_forest"],
-                   preprocess=None, time_budget=20, verbose=False)
-custom.fit(pipe.fit_transform(train))
-print(custom.evaluate(pipe.transform(test)))'''),
-              md("### Industry feature recipes and fairness"),
-              code('''feats = ac.domains.add_domain_features(train, "telecom")
-print([c for c in feats.columns if c not in train.columns])
-print(model.fairness(test, "SeniorCitizen").summary())'''),
-              md("### The same thing through the tabular engine\nEvery modality engine returns the same result "
-                 "object: metrics, quality report, reproducibility manifest, log and lineage."),
-              code('''res = ac.TabularPipeline("Churn", automl={"time_budget": 20}).fit(df)
-print(res.summary())
-res.manifest["data_fingerprint"], res.manifest["best_model"]'''),
-              md("## Part 3 · Production workflow\n\n### 12 · Register, gate and deploy"),
-              code('''reg = ac.ModelRegistry(OUT / "registry")
-mv = reg.register(model, "churn", metrics={f"test_{k}": v for k, v in model.evaluate(test).items()}, stage="dev")
-reg.promote("churn", mv.version, "staging")
-bundle = ac.export_model(model, OUT / "churn_bundle", format="bundle")
-card = model.model_card(test)
-card.save(OUT / "model_card.html")
-print(f"registered v{mv.version}; bundle and model card written")'''),
-              md("Serve it: `mlpilot serve --model examples/01_tabular_outputs/churn_model` (REST), or build an "
-                 "image with `mlpilot docker`."),
-              md("### 13 · Monitor drift and decide on retraining"),
-              code('''monitor = ac.Monitor(model, test)
-live = test.with_columns((pl.col("MonthlyCharges") * 1.4).alias("MonthlyCharges"))      # prices went up
-rep = monitor.check(live)
-print(rep.summary())'''),
-              md("### 14 · Troubleshooting\n- **`No usable feature columns`**: every column was dropped as an ID or "
-                 "constant - check `ac.profile(df)` and pass `preprocess=None` with your own pipeline.\n"
-                 "- **Text numbers like `\"1,234.50\"`** are converted by `convert_numeric_text`.\n"
-                 "- **A KPI says `needs cost`**: the industry pack found no column for that concept - "
-                 "`ac.domains.map_columns(df, 'telecom').confirm({'concept': 'your_column'})`.\n"
-                 "- **Slow AutoML**: lower `time_budget` or set `include=[...]`.")]
+              md("### 14 · Save, reload and score new data"),
+              code('''model.save(OUT / "sales_model")
+loaded = ac.load_model(OUT / "sales_model")
+new_stores = clean.transform(raw.tail(5)).drop("Sales")          # same cleaning, then the model
+ac.score(loaded, new_stores, keep=["Pricey", "ShelveLoc"])'''),
+              md("## Part 2 · Advanced workflow\n\n### Fairness, robustness and data poisoning\nDo errors differ "
+                 "between urban / rural and US / non-US stores? Does the model break under noise or extreme inputs? "
+                 "Are there suspicious training rows?"),
+              code('''print(ac.fairness_report(model, test, ["Urban", "US"]).summary())'''),
+              code('''print(ac.robustness_report(model, test).summary())
+print(ac.poisoning_report(train, "Sales").summary())'''),
+              md("### Other model types: store segments and unusual stores"),
+              code('''segments = ac.AutoCluster(verbose=False).fit(data.drop("Sales"))
+print(segments.summary())
+unusual = ac.AutoAnomaly().fit(data.drop("Sales"))
+print(unusual.summary())'''),
+              md("### Business insights in plain English"),
+              code('''for insight in ac.find_insights(data, "Sales")[:6]:
+    print("-", insight.headline)
+ac.insights_report(data, "Sales", title="What drives car-seat sales").save(OUT / "insights.html")'''),
+              md("### Your own choices: metric, model families, the engine API"),
+              code('''custom = ac.AutoML("Sales", metric="mae", include=["ridge", "lightgbm", "random_forest"],
+                   time_budget=20, verbose=False).fit(train)
+print(custom.evaluate(test))
+res = ac.TabularPipeline("Sales", automl={"time_budget": 20}).fit(data)   # one call; same result object for every data type
+print(res.summary())'''),
+              md("## Part 3 · Production workflow\n\n### Model card, registry and deployment artefacts"),
+              code('''model.model_card(test, sensitive=["Urban", "US"]).save(OUT / "model_card.html")
+registry = ac.ModelRegistry(OUT / "registry")
+version = registry.register(model, "store-sales", metrics={f"test_{k}": v for k, v in model.evaluate(test).items()})
+registry.promote("store-sales", version.version, "staging")
+print(registry.models().select("name", "versions", "staging"))
+print("bundle:", ac.export_model(model, OUT / "sales_bundle").as_posix())   # self-contained bundle for any server
+try:
+    print("onnx:", ac.export_model(model, OUT / "sales_onnx", format="onnx").as_posix())
+except ImportError as exc:                       # pip install "dataspoof-mlpilot[onnx]"
+    print(exc)'''),
+              md("Serve it over REST with `mlpilot serve --model 01_tabular_outputs/sales_model`, build an image with "
+                 "`mlpilot docker`, or push to SageMaker with `mlpilot deploy-sagemaker`."),
+              md("### Monitor drift and decide on retraining\nPrices go up 25% in production: the monitor sees "
+                 "the price drift, the prediction shift and the accuracy loss, and recommends retraining."),
+              code('''monitor = ac.Monitor(model, test, policy=ac.RetrainPolicy(min_rows=50))
+live = test.with_columns((pl.col("Pricey") * 1.25).round(0).cast(pl.Int64).alias("Pricey"))
+print(monitor.check(live).summary())'''),
+              md("### Autonomous mode\nThe same workflow from one sentence: plan, quality and industry gates, "
+                 "AutoML, evaluation against the goal, explanation, model card, registration, promotion and a "
+                 "monitoring baseline - recorded step by step."),
+              code('''import shutil
+from mlpilot import orchestration as orc
+shutil.rmtree(OUT / "run", ignore_errors=True)
+goal = orc.goal_from_text("Predict Sales for our retail stores with r2 above 0.7; deploy to staging",
+                          use_llm=False, time_budget=30, robustness=False, registry=(OUT / "auto_registry").as_posix())
+print(orc.run(goal, OUT / "run", data=data, requested_by="analyst").summary())'''),
+              md("Everything above is also available in the browser: `mlpilot hub serve` opens the **Command Center** "
+                 "(datasets, Data Studio, AutoPilot, registry, deployments, monitoring, governance)."),
+              md("### Troubleshooting\n- **A KPI says `needs ...`**: the industry pack found no column for that concept - "
+                 "confirm it with `mapping.confirm({...})`.\n- **`No usable feature columns`**: every column was dropped "
+                 "as an ID or constant - check `ac.profile(df)`.\n- **Typos in categories**: lower the "
+                 "`fuzzy_cluster_categories` threshold (we used 80).\n- **Slow AutoML**: lower `time_budget` or set "
+                 "`include=[...]`.\n- **On Colab**: run the first cell, and restart the runtime if it asks.")]
     return cells
 
 
@@ -498,6 +581,11 @@ def main(argv) -> int:
         nb.metadata["kernelspec"] = {"name": "python3", "display_name": "Python 3", "language": "python"}
         path = EX / name
         if "--execute" in argv:
+            import os
+            import shutil
+            for old in EX.glob(f"{name[:2]}_*_outputs"):   # start from a clean output folder
+                shutil.rmtree(old, ignore_errors=True)
+            os.environ["MLPILOT_SKIP_INSTALL"] = "1"        # run against the code here, not PyPI
             from nbclient import NotebookClient
             NotebookClient(nb, timeout=1800, kernel_name="python3", resources={"metadata": {"path": str(EX)}}).execute()
             errors = [o for c in nb.cells if c.cell_type == "code" for o in c.get("outputs", [])

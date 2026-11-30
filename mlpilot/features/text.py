@@ -37,7 +37,8 @@ def _tfidf(texts, index: dict, idf: list):
     return csr_matrix((vals, (rows, cols)), shape=(len(texts), len(index)))
 
 
-_DTYPES = {"float64": pl.Float64, "float32": pl.Float32, "float16": pl.Float16, "int8": pl.Int8}
+# pl.Float16 only exists in newer Polars; older ones (e.g. Google Colab's 1.35) store "float16" vectors as Float32
+_DTYPES = {"float64": pl.Float64, "float32": pl.Float32, "float16": getattr(pl, "Float16", pl.Float32), "int8": pl.Int8}
 
 
 def _int8_scale(vectors: np.ndarray) -> list:

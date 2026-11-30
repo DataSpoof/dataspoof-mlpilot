@@ -7,7 +7,7 @@ build-backend = "maturin"
 # The PyPI name is "dataspoof-mlpilot" ("mlpilot" is too close to an existing "ml-pilot");
 # the import name and the CLI are `mlpilot`.
 name = "dataspoof-mlpilot"
-version = "2.4.0"
+version = "2.4.1"
 description = "MLPilot (formerly AutomatedCleaning): automated data science, from raw data to monitored production models, with a Rust engine"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -135,6 +135,22 @@ video = [
 # The multimodal engine over tables mixing text and image / audio / video files.
 multimodal = [
     "dataspoof-mlpilot[image,vision,audio,video,text]",
+]
+# The capability names (mlpilot.packages) work as extras too: pip install "dataspoof-mlpilot[tabular]".
+tabular = [
+    "dataspoof-mlpilot[automl,explain,excel,sql,dashboard]",
+]
+serving = [
+    "dataspoof-mlpilot[serve,onnx,skops,signing]",
+]
+agents = [
+    "dataspoof-mlpilot[llm]",
+]
+hub = [
+    "dataspoof-mlpilot[server]",
+]
+integrations = [
+    "dataspoof-mlpilot[mlflow,dvc,feast,aws,azure]",
 ]
 # Bridges to tools your team may already run (not in [all]: each pulls a large dependency tree).
 mlflow = [

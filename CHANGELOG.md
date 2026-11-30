@@ -3,6 +3,33 @@
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org/)
 (see the [versioning policy](https://dataspoof.github.io/dataspoof-mlpilot/policies/)).
 
+## [2.4.1] — 2026-11-30
+
+### Fixed
+- **`import mlpilot` failed on Polars versions without `pl.Float16`.** Google Colab ships
+  Polars 1.35, which raised `AttributeError: module 'polars' has no attribute 'Float16'`. The
+  `float16` embedding dtype now falls back to Float32 there. The test suite was run against
+  Polars 1.35 on Python 3.13, the Colab setup.
+- **The capability names now work as pip extras:** `pip install "dataspoof-mlpilot[tabular]"`,
+  `[serving]`, `[agents]`, `[hub]` and `[integrations]`. The 2.4.0 notebooks asked for `[tabular]`,
+  which didn't exist.
+- **The example notebooks install themselves:** on Colab or a fresh environment, the first code cell
+  installs or upgrades MLPilot to at least 2.4.1, and does nothing when it's already installed.
+- **Scoring a frame with no columns crashed on older Polars.** `hash_rows` panics there, and a Rust
+  panic isn't an `Exception`. The pipeline fingerprint now skips such frames and survives panics.
+- **`AutoML(metric="mae")` and the other short metric names** (`rmse`, `mse`, `median_ae`, `mape`,
+  `log_loss`) are accepted, matching the names AutoML prints.
+- **Linux wheel on PyPI** (manylinux2014, x86-64), so Colab and Linux installs no longer compile
+  from source.
+
+### Changed
+- **`examples/01_tabular_end_to_end.ipynb` uses a real CSV:** `examples/data/Company_Data.csv`,
+  store-level car-seat sales with typical data problems. It walks every tabular capability in order:
+  load, profile and EDA dashboard, quality, industry KPIs and rules, cleaning, contract validation,
+  leakage, split, AutoML, evaluation with confidence intervals, error analysis, prediction intervals,
+  SHAP, fairness, robustness, poisoning, clustering, anomalies, insights, model card, registry,
+  export, monitoring and autonomous mode.
+
 ## [2.4.0] — 2026-11-28
 
 ### Added: install only what you need
