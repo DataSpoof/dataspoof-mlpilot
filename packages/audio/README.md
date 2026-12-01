@@ -1,6 +1,6 @@
 # dataspoof-mlpilot-audio
 
-Audio: FLAC / OGG / MP3 decoding (WAV is built in), quality, features.
+Audio intelligence: dataset reports, speech (VAD, diarization, speakers), sound events, anomalies, music, augmentation, AutoAudio, drift.
 
 This distribution installs [MLPilot](https://github.com/DataSpoof/dataspoof-mlpilot) with exactly the
 dependencies for **audio** (`dataspoof-mlpilot[audio]`), nothing else:

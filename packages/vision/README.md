@@ -1,6 +1,6 @@
 # dataspoof-mlpilot-vision
 
-Computer vision: image audits and features, conditions, faces, licence plates, OCR.
+Computer vision: dataset intelligence, embeddings, annotation, curation, leakage, drift, AutoCV, evaluation, conditions, faces, plates, OCR.
 
 This distribution installs [MLPilot](https://github.com/DataSpoof/dataspoof-mlpilot) with exactly the
 dependencies for **vision** (`dataspoof-mlpilot[image,vision,ocr]`), nothing else:

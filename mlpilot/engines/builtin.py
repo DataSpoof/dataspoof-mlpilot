@@ -6,9 +6,12 @@ the media feature extractors) behind the :class:`~mlpilot.engines.base.ModalityE
 
 from __future__ import annotations
 
+from collections import Counter
+
 import glob as _glob
 from pathlib import Path
 
+import numpy as np
 import polars as pl
 
 from .base import EnginePipeline, ModalityEngine
@@ -167,7 +170,8 @@ class TextEngine(ModalityEngine):
             if t == pl.String:
                 s = df[c].drop_nulls().head(500)
                 if s.len() and s.n_unique() > 0.5 * s.len():
-                    avg = float(s.str.len_chars().mean() or 0)  # type: ignore[arg-type]
+                    from ..quality.profile import text_length
+                    avg = text_length(s)                     # CJK characters weigh more than Latin letters
                     if avg > 30 and avg > best_len:
                         best, best_len = c, avg
         return best
@@ -194,9 +198,15 @@ class TextEngine(ModalityEngine):
         empty = dataset.filter(col.is_null() | (col.str.strip_chars().str.len_chars() == 0))
         if empty.height:
             issues.append(MediaIssue("empty_text", "high", f"{empty.height} empty text(s)", []))
-        short = dataset.filter(col.str.split(" ").list.len() < 3)
-        if short.height:
-            issues.append(MediaIssue("very_short", "low", f"{short.height} text(s) shorter than 3 words", []))
+        from ..text.language import detect_language
+        from ..text.tokenize import count_tokens
+        texts = col.cast(pl.String).to_list()
+        words = [count_tokens(t) if t else 0 for t in texts]       # language-aware: CJK characters count
+        short = [i for i, n in enumerate(words) if 0 < n < 3]
+        if short:
+            issues.append(MediaIssue("very_short", "low", f"{len(short)} text(s) shorter than 3 words", short[:50]))
+        langs = Counter(detect_language(t) for t in texts[:2000] if t and t.strip())
+        langs.pop("und", None)
         dup = dataset.filter(col.is_duplicated() & col.is_not_null())
         if dup.height:
             issues.append(MediaIssue("duplicates", "medium", f"{dup.height} texts appear more than once", []))
@@ -205,7 +215,14 @@ class TextEngine(ModalityEngine):
             if len(counts) >= 2 and counts[0] >= 5 * counts[-1]:
                 issues.append(MediaIssue("label_imbalance", "medium",
                                          f"most common label has {counts[0]} texts, rarest {counts[-1]}", []))
-        stats = {"median_chars": col.str.len_chars().median(), "texts": dataset.height}
+        stats = {"median_chars": col.str.len_chars().median(), "texts": dataset.height,
+                 "median_words": float(np.median(words)) if words else 0.0,
+                 "languages": dict(langs.most_common(10))}
+        if len(langs) > 1:
+            main, n_main = langs.most_common(1)[0]
+            if n_main >= 0.6 * sum(langs.values()):
+                issues.append(MediaIssue("language_mix", "low", f"{sum(langs.values()) - n_main} text(s) are not in the "
+                                         f"main language ({main}); {len(langs)} languages found", []))
         return MediaQualityReport("text", dataset.height, issues, stats)
 
     def preprocess(self, dataset):

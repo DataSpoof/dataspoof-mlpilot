@@ -3,6 +3,289 @@
 All notable changes are listed here. The project follows [Semantic Versioning](https://semver.org/)
 (see the [versioning policy](https://dataspoof.github.io/dataspoof-mlpilot/policies/)).
 
+## [Unreleased]
+
+### Added: big data and distributed execution (`mlpilot.bigdata`)
+MLPilot can now work on datasets larger than memory. A dataset is a set of files, partitions and
+record batches, and it is never loaded into RAM whole. Work streams through a local, Dask, Ray or Spark
+back-end with checkpoints. New extras: `bigdata`, `distributed`, `spark`, `lake`, and the slim
+`dataspoof-mlpilot-bigdata` package. See the [guide](https://dataspoof.github.io/dataspoof-mlpilot/guide/bigdata/).
+
+- **Datasets (`load`, `BigDataset`):**
+  - local, S3, GCS, Azure and HTTP storage (fsspec);
+  - Parquet, Arrow, CSV, NDJSON and Avro, with media files as references;
+  - a unified schema across files and schema-evolution reports;
+  - hive partitions with file pruning;
+  - row counts from Parquet footers;
+  - adaptive partitions (small files grouped, big files split by row group);
+  - streaming batches with projection and predicate pushdown;
+  - DuckDB / Polars SQL;
+  - a one-pass profile with mergeable sketches, and reservoir samples;
+  - partitioned Parquet rewrite and incremental (new-file) processing;
+  - Delta / Iceberg tables and SQL cursors.
+- **Memory intelligence:** resource detection (CPU, RAM, GPU), dataset / worker / task budgets,
+  adaptive batch sizes, spill to memory-mapped Arrow IPC, bounded queues (backpressure) and an
+  out-of-memory guard.
+- **Planner and executors:**
+  - `plan()` picks the back-end, workers, partition and batch sizes, GPU and spill, with time and cost
+    estimates, and explains its choices;
+  - `Executor.create("local" | "dask" | "ray" | "spark")` adds retries, timeouts and backpressure.
+- **Jobs:**
+  - a job manifest with dataset fingerprint, inputs, config, library versions and models;
+  - atomic, idempotent partition outputs;
+  - resume after a crash, and re-run of only the partitions whose input files changed;
+  - dead-letter isolation of bad rows (by bisection);
+  - validation gates and a partial-failure policy;
+  - cancellation, status, an audit log, and tenant quotas.
+- **Pipelines:**
+  - `transform` with a content-addressed `FeatureCache` and `fit_on_sample`;
+  - exact `aggregate` from mergeable partials, and an out-of-core `join`;
+  - distributed `process_media` (image / audio / video / text) with per-file errors;
+  - `build_index` and `multimodal_join`.
+- **Training:** `IncrementalTrainer` (out-of-core `partial_fit`), `distributed_cv`,
+  `distributed_search` (Optuna), `predict_dataset`, `shard_dataset` / `torchrun_command` for DDP,
+  and `train_lightgbm_dask`.
+- **Catalog and governance:**
+  - `Catalog`: versions that dedupe on fingerprint, time-travel snapshots and diffs, lineage,
+    grants, search, quality and lifecycle policies;
+  - AES-256-GCM file encryption with secret-store keys, and `require_tls`;
+  - `PIIMasker` (token or salted-hash modes);
+  - deny-overrides `Policy`, `TenantQuota` and `apply_lifecycle`.
+- **Observability:** `JobMonitor` records throughput, skew, worker imbalance, CPU / RAM and cost per
+  GB. It exports Prometheus (serve or push) and OpenTelemetry spans, and writes an HTML dashboard.
+- **Workflows:** DAGs with dynamic fan-out, resource pools, priorities, retries, cancellation, cost
+  limits, cron schedules, version hashes, resume, and Airflow / Argo export.
+- **Deployment:** `render_kubernetes` (control plane, Dask or KubeRay CPU and GPU pools,
+  NetworkPolicy, ResourceQuota, IRSA) and an `aws_reference()` architecture.
+- **Benchmarks:** `generate` (seeded synthetic data) and `run_benchmark`, which records time, peak
+  RAM, CPU, throughput, scaling efficiency, recovery after an injected failure, cost per GB, and
+  correctness against a single-node checksum.
+- **`AutoPipeline(execution="auto", memory_limit=, workers=)`:** plans the run and analyzes the
+  dataset (profile, schema evolution, sampled quality score, likely keys), or runs a distributed media
+  scan with the modality's report.
+
+Verified on small data on one machine with the local, Dask (local cluster) and Ray back-ends. Spark,
+object stores, Kubernetes and terabyte-scale runs are not covered by the tests.
+
+### Added: the audio intelligence engine (`mlpilot.audio`)
+Speech, sound and music, built the same way as the vision and text engines. The core is NumPy /
+SciPy only; pretrained models are used only when you name one (`prefetch`, `revision=`, `offline=True`).
+See the [guide](https://dataspoof.github.io/dataspoof-mlpilot/guide/audio-engine/).
+
+- **Audio Dataset Intelligence Report:** `mlpilot.audio.load(...).analyze()` gives:
+  - recordings and hours;
+  - exact and perceptual duplicates (embeddings confirmed by fingerprints), low-quality share;
+  - noise profile (hum, hiss, rumble, babble) and recording environment;
+  - speech share and estimated speakers;
+  - acoustic clusters, outliers, label validation, class / speaker balance;
+  - leakage between splits;
+  - a readiness score and recommended actions, plus an HTML report.
+- **Signal processing:**
+  - filters: high / low / band-pass, hum notch;
+  - spectral-gating noise reduction, dereverberation, blind RT60 estimation;
+  - compression, normalization, clipping repair;
+  - HPSS, NMF and Demucs source separation, and speech enhancement.
+- **Augmentation:** time stretch, pitch shift, speed perturbation, noise at an SNR (coloured or
+  recorded), synthetic and recorded room impulse responses, mixing, SpecAugment, `AudioAugmenter`
+  chains, and audiomentations / pedalboard adapters.
+- **Speech:**
+  - VAD (energy, Silero, WebRTC);
+  - diarization on a CPU, or with pyannote;
+  - transcription with word timestamps (faster-whisper / whisper / transformers), speaker-attributed
+    transcripts;
+  - speaker embeddings, verification (EER calibration), and consent-gated identification;
+  - language, emotion and accent recognition, punctuation restoration;
+  - query-by-example keyword spotting;
+  - speech quality (SNR, reverberation, bandwidth, hum, 1-5 estimate) and prosody (YIN pitch).
+- **Sound:**
+  - AudioSet (AST) and CLAP zero-shot classification, acoustic scenes;
+  - timestamped sound event detection, onsets and event counting;
+  - unsupervised machine / environment anomaly detection with time ranges;
+  - impulsive-event (gunshot / explosion) candidates;
+  - microphone-array localization (GCC-PHAT).
+- **Music:**
+  - tempo and beat tracking, key and chord recognition;
+  - melody transcription to MIDI, singing detection;
+  - landmark fingerprinting, similarity search;
+  - genre and instrument models.
+- **Embeddings and models:**
+  - `AudioEncoder`: hand-crafted, wav2vec 2.0, HuBERT, WavLM, Whisper encoder, AST, CLAP, any
+    Hugging Face repo or ONNX;
+  - `ClapModel` text-audio search, EnCodec compression;
+  - `AudioClassifier`: a CPU-trainable log-mel CNN, or fine-tuned / frozen pretrained models, with
+    mixed precision, DDP, checkpoints, multilabel, ONNX export and quantization;
+  - SimCLR self-supervised pre-training.
+- **Metrics:**
+  - recognition and speakers: WER and CER (per character for CJK), DER, EER, minDCF;
+  - signal: SNR, SI-SDR, STOI / ESTOI, PESQ;
+  - sound events: segment and event F1, frame mAP;
+  - calibration, and robustness under noise / reverb / telephone / clipping / speed.
+- **Explainability:** occlusion and gradient saliency on spectrograms, spectrogram rendering, and HTML
+  error galleries with playable clips.
+- **Production:**
+  - `AudioDriftMonitor`: signal, noise, device, embedding, cluster, speaker and language drift, with
+    a PSI + KS significance check;
+  - `PerformanceMonitor` (accuracy / WER) with retraining triggers;
+  - dataset versioning, including the preprocessing config.
+- **AutoAudio:** `recommend` and `AutoAudio` cover classification (AutoML features vs embeddings vs
+  CNN), speech recognition (WER evaluation), anomaly detection and sound events.
+- **Also:**
+  - generation (MMS text-to-speech, MusicGen) and test signals;
+  - new extras `[audio-models]` and `[speech]`;
+  - `mlpilot.audio` is reachable straight from `import mlpilot`.
+
+### Fixed (vision, found while integrating with transformers 5)
+- `ZeroShotClassifier` and the CLIP / SigLIP backbones handle `get_*_features` returning model outputs.
+- Hugging Face vision backbones use the model's own input size.
+
+### Added: the vision engine (`mlpilot.vision`)
+An image dataset goes in. MLPilot understands it, finds its problems, recommends the task and the
+model, trains, evaluates, explains, exports and monitors. The core is CPU-only; PyTorch, timm,
+transformers, Ultralytics and ONNX Runtime are used when installed. See the
+[guide](https://dataspoof.github.io/dataspoof-mlpilot/guide/vision-engine/).
+
+- **Loading:** `mlpilot.vision.load` reads folders (class and train/val/test layouts), globs, lists,
+  URLs, DataFrames and CSV files, plus COCO, YOLO, VOC and LabelMe annotations.
+- **Dataset intelligence:** `ds.analyze()` returns a readiness report covering:
+  - quality, duplicates, visual clusters and outliers;
+  - label problems: neighbour disagreement, duplicates with different labels;
+  - content: complexity, object estimate, background, composition, watermarks and repeated
+    overlays, orientation, an AI-generation estimate;
+  - capture conditions and split leakage;
+  - a task and model recommendation.
+- **Embeddings:** `ImageEncoder` supports hand-crafted features, any torchvision or timm backbone,
+  CLIP, SigLIP, DINOv2 and MAE, and ONNX models. It batches, runs on GPU or Apple MPS, supports half
+  precision, and caches vectors on disk. Also `ImageIndex` similarity search and `cluster_images`.
+- **Models:** `VisionClassifier` provides:
+  - transfer learning and fine-tuning, with layer-wise learning rates;
+  - mixed precision, DDP under `torchrun`, checkpoints and resume, early stopping;
+  - MixUp, CutMix, random erasing, label smoothing;
+  - multiclass and multilabel, test-time augmentation;
+  - ONNX and TorchScript export, int8 quantization.
+
+  Also `OnnxClassifier`, `distill` and `tune_classifier` (Optuna).
+- **Tasks:**
+  - detection: torchvision, YOLO, RT-DETR, and open-vocabulary OWL-ViT / Grounding DINO;
+  - semantic segmentation: DeepLab, LR-ASPP, FCN, SegFormer and a trainable U-Net;
+  - instance segmentation (Mask R-CNN, YOLO-seg) and SAM / SAM 2;
+  - pose estimation;
+  - OCR with layout and table rebuilding, and handwriting (TrOCR);
+  - CLIP / SigLIP zero-shot and multilabel classification, and image-text search;
+  - captioning and visual question answering;
+  - detector and segmenter training.
+- **Annotation:**
+  - `AnnotationSet` with COCO, YOLO, VOC and LabelMe conversion;
+  - validation, multi-annotator consensus (Fleiss' kappa, box merging);
+  - active learning (uncertainty, diversity, hybrid), pseudo- and auto-labelling;
+  - a persistent `ReviewQueue`;
+  - a self-contained HTML annotation tool (boxes, polygons, labels, COCO export).
+- **Preparation:**
+  - restoration: super-resolution, deblurring, inpainting, background removal and matting,
+    perspective and lens correction;
+  - colour normalization and Fourier domain adaptation;
+  - augmentation: MixUp, CutMix, random erasing, mosaic with boxes, test-time augmentation;
+  - Albumentations and Kornia adapters.
+- **Evaluation:**
+  - classification report: confusion matrix, per-class precision / recall / F1, ROC-AUC, PR-AUC,
+    top-k, ECE and temperature scaling;
+  - detection mAP and segmentation IoU / Dice;
+  - slices by capture condition, bias reports, OOD scores;
+  - HTML error galleries and adversarial robustness (FGSM / PGD, black-box).
+- **Explainability:** Grad-CAM, saliency, SmoothGrad, and model-agnostic occlusion maps.
+- **Operations:**
+  - curation plans that change nothing until approved, then copy into a new folder;
+  - leakage detection (duplicates, video frames, cameras, subjects) and leakage-safe splits;
+  - dataset versioning on `DataRepository`, with diffs;
+  - `ImageDriftMonitor`: image statistics with PSI + KS, conditions, embeddings, clusters, concepts.
+- **AutoCV:** `recommend` and `AutoCV` compare hand-crafted features + AutoML, frozen embeddings +
+  a linear model, and fine-tuning, then explain and export the winner.
+- **New extras:** `[vision-models]` (PyTorch, torchvision, timm, transformers, ONNX Runtime) and
+  `[yolo]` (Ultralytics, AGPL-3.0).
+- `mlpilot.vision` and `mlpilot.text` are reachable straight from `import mlpilot`, and load on first use.
+
+### Added: multilingual text and NLP (`mlpilot.text`)
+Text support was English-only. It now works for Hindi, Arabic, Chinese, Japanese, Korean, Russian,
+Spanish, Urdu, Persian, Bengali, Tamil, Thai, Hinglish and other languages, with no downloads.
+See the [guide](https://dataspoof.github.io/dataspoof-mlpilot/guide/text/).
+
+- **Language and script detection, offline.**
+  - Exact script rules, letters unique to Urdu and Persian, stopword voting, and `langdetect` as a
+    tie-breaker.
+  - 50+ languages, including romanised Hindi (`hi-Latn`).
+  - `language_profile`, `script_mix` and `script_profile` describe a whole collection.
+- **Normalization** (`normalize_text`, with presets):
+  - Unicode forms (NFC/NFKC/NFD/NFKD), ligatures, full-width characters.
+  - Accents removed safely: only from Latin, Greek and Cyrillic letters.
+  - Zero-width characters, HTML entities and tags, Markdown.
+  - URLs, emails, mentions, hashtags, numbers and emoji: keep, remove or replace with a token.
+  - Native digits to ASCII, repeated characters, punctuation.
+  - Arabic tashkeel, tatweel and alef forms; Devanagari nukta; Turkish i; German ß;
+    Traditional/Simplified Chinese.
+- **Tokenization and stopwords.**
+  - Unicode word tokens that keep combining marks.
+  - Chinese, Japanese and Thai through jieba, janome or pythainlp when installed, otherwise character
+    bigrams.
+  - Multilingual sentence splitting (`।`, `؟`, `۔`, `。！？`).
+  - Character n-grams and a BPE `SubwordTokenizer` (or any Hugging Face tokenizer).
+  - Stopword lists for 35+ languages, configurable.
+- **Quality analysis** (`analyze_text_quality`): a 0-100 score and per-text measures.
+  - Readability, with localized formulas for es, fr, de, it, pt and nl.
+  - Lexical diversity, repetition, gibberish, information density, toxicity, PII, truncation.
+  - Exact and MinHash near duplicates, boilerplate lines, language mix.
+  - Label conflicts, cross-validated label mismatches, label imbalance.
+- **NLP:**
+  - Keyphrases (YAKE-style, TextRank, TF-IDF), with CJK keyphrases that don't need a segmenter.
+  - NMF/LDA topics with NPMI coherence and diversity.
+  - Extractive summaries.
+  - Rule-based entities in any language, plus spaCy and transformer back-ends.
+  - POS tags, dependencies and noun chunks.
+  - Multilingual transformer tasks: sentiment, emotion, zero-shot and intent, NLI, translation (NLLB,
+    200 languages), question answering, relation extraction, abstractive summaries.
+- **Embeddings.**
+  - `TextEncoder`: local LSA, hashing, Word2Vec and FastText, or multilingual pretrained presets
+    (MiniLM, LaBSE, E5, BGE-M3), with E5/BGE prefixes, batching, GPU and an on-disk cache.
+  - SPLADE (`SparseEncoder`) and ColBERT-style MaxSim (`LateInteractionEncoder`).
+  - PCA / SVD / UMAP / t-SNE, int8 and binary quantization.
+  - `evaluate_embeddings`, `compare_encoders`, `embedding_drift`.
+- **Search:**
+  - `SearchIndex` (BM25, TF-IDF, dense, or a hybrid with reciprocal-rank fusion), evaluated with
+    Recall@K, MRR, NDCG and MAP.
+  - `similarity` and `semantic_duplicates`.
+- **Documents:**
+  - Read .txt, .md, .html, .json, .csv, .pdf and .docx with metadata.
+  - Segment into headings, paragraphs, lists, tables and code; extract tables.
+  - Seven chunking methods: fixed, sentence, paragraph, recursive, hierarchical, semantic, contextual.
+  - Cross-document de-duplication.
+- **Models:**
+  - `TextClassifier`: multiclass, multilabel and hierarchical, on word + character TF-IDF or any
+    encoder.
+  - `fine_tune`: BERT, RoBERTa, DistilBERT, DeBERTa, XLM-R, mBERT, MuRIL and others, with optional
+    LoRA via PEFT.
+- **Metrics:** ROUGE, BLEU, chrF/chrF++ (scored on characters for CJK), BERTScore, entity F1 (exact
+  or partial), MCC, Spearman, Recall@K, Precision@K, MRR, NDCG and MAP.
+- **Monitoring:** `TextDriftMonitor` checks vocabulary distance and emerging terms, OOV rate,
+  language and script shift, length PSI, embedding drift, confidence drop, topic drift and toxicity.
+- **Three engines:** `TextDataEngine`, `NLPIntelligence` and `TextModelEngine`.
+- **Pipeline steps:** `text_normalize`, `text_language`, `text_features`, `text_dedupe`,
+  `text_remove_boilerplate`, `text_filter_language`.
+- **New extras:** `[text-multilingual]` (segmenters), `[documents]` (PDF/Word) and `[text-models]`
+  (transformers, sentence-transformers, PEFT). The `-text` capability package includes the first two.
+
+### Fixed
+- **The Rust text cleaner deleted Chinese, Japanese and Korean text.** Its emoji range
+  (`U+24C2-U+1F251`) covered every CJK character, so `preprocess_text` returned `""` for them.
+- **Embeddings cut Hindi words apart:** the old tokenizer dropped vowel signs (`अच्छी` → `अच`), and
+  turned whole Chinese sentences into a single token. `TextEmbeddings` now tokenizes every language
+  (`analyzer="auto"` or `"char"`). Pipelines saved earlier keep their original tokenizer and vectors.
+- **Short Chinese and Japanese texts weren't recognised as text.** Column detection, the text
+  engine and the multimodal engine now weigh CJK characters, and count words per language.
+- **Language-aware older functions:**
+  - `preprocess_text(language=...)`.
+  - `detect_language` and `filter_by_language`, which no longer need `langdetect` and accept several
+    languages.
+  - `correct_spelling_text(language=...)`, which leaves other scripts untouched.
+  - `redact_profanity(words=..., multilingual=True)`.
+
 ## [2.4.1] — 2026-11-30
 
 ### Fixed

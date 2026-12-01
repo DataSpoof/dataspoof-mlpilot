@@ -6,11 +6,11 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "dataspoof-mlpilot-text"
 version = "2.4.1"
-description = "MLPilot text: Text and NLP: language detection, spelling, profanity, PII masking, embeddings"
+description = "MLPilot text: Multilingual text and NLP: any language, quality, keywords, topics, search, documents, classifiers, embeddings, drift"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
-dependencies = ["dataspoof-mlpilot[text,nlp,pii]==2.4.1"]
+dependencies = ["dataspoof-mlpilot[text,nlp,pii,text-multilingual,documents]==2.4.1"]
 
 [project.urls]
 Homepage = "https://github.com/DataSpoof/dataspoof-mlpilot"

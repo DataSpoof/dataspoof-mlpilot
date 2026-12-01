@@ -24,14 +24,20 @@ PACKAGES: dict = {
                                           "orchestration engine, domain intelligence"},
     "tabular": {"extras": ["automl", "explain", "excel", "sql", "dashboard"],
                 "description": "Tabular data science: ingestion connectors, EDA dashboard, AutoML model families, SHAP"},
-    "text": {"extras": ["text", "nlp", "pii"],
-             "description": "Text and NLP: language detection, spelling, profanity, PII masking, embeddings"},
+    "text": {"extras": ["text", "nlp", "pii", "text-multilingual", "documents"],
+             "description": "Multilingual text and NLP: any language, quality, keywords, topics, search, "
+                            "documents, classifiers, embeddings, drift"},
     "vision": {"extras": ["image", "vision", "ocr"],
-               "description": "Computer vision: image audits and features, conditions, faces, licence plates, OCR"},
-    "audio": {"extras": ["audio"], "description": "Audio: FLAC / OGG / MP3 decoding (WAV is built in), quality, features"},
+               "description": "Computer vision: dataset intelligence, embeddings, annotation, curation, leakage, "
+                              "drift, AutoCV, evaluation, conditions, faces, plates, OCR"},
+    "audio": {"extras": ["audio"], "description": "Audio intelligence: dataset reports, speech (VAD, diarization, speakers), "
+                                               "sound events, anomalies, music, augmentation, AutoAudio, drift"},
     "video": {"extras": ["video"], "description": "Video: decoding, scenes, motion, quality audits, features"},
     "multimodal": {"extras": ["image", "vision", "audio", "video", "text"],
                    "description": "Multimodal fusion over tables, text, images, audio and video"},
+    "bigdata": {"extras": ["bigdata", "distributed"],
+                "description": "Big data and distributed execution: streaming datasets, Dask / Ray / Spark, "
+                               "checkpointed jobs, catalog, governance, workflows, Kubernetes, benchmarks"},
     "serving": {"extras": ["serve", "onnx", "skops", "signing"],
                 "description": "Production serving: WSGI servers, ONNX export, safe formats, model signing"},
     "agents": {"extras": ["llm"], "description": "LLM-assisted goals, narratives and categorical fixes (Claude)"},
@@ -41,7 +47,8 @@ PACKAGES: dict = {
     "all": {"extras": ["all"], "description": "Everything"},
 }
 ALIASES = {"image": "vision", "images": "vision", "cv": "vision", "nlp": "text", "speech": "audio", "ml": "tabular",
-           "dashboard": "hub", "server": "hub", "llm": "agents", "deploy": "serving"}
+           "dashboard": "hub", "server": "hub", "llm": "agents", "deploy": "serving",
+           "distributed": "bigdata", "dask": "bigdata", "ray": "bigdata", "spark": "bigdata"}
 
 
 def distribution(name: str) -> str:

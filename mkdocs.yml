@@ -81,6 +81,7 @@ nav:
       - Data cleaning: guide/cleaning.md
       - Profiling & data quality: guide/quality.md
       - Feature engineering: guide/features.md
+      - Multilingual text & NLP: guide/text.md
       - AutoML: guide/automl.md
       - Evaluation & explainability: guide/evaluation.md
       - Tracking & registry: guide/registry.md
@@ -93,10 +94,13 @@ nav:
       - Causal & uplift: guide/causal.md
       - Anomaly detection: guide/anomaly.md
       - Integrations & scale: guide/integrations.md
+      - Big data & distributed execution: guide/bigdata.md
       - Modality engines & modular install: guide/engines.md
       - Domain intelligence: guide/domain-intelligence.md
       - Image & audio data: guide/media.md
+      - Audio intelligence (AutoAudio): guide/audio-engine.md
       - Weather, faces & plates: guide/vision.md
+      - Vision engine (AutoCV): guide/vision-engine.md
       - Statistical testing: guide/stats.md
       - Data versioning: guide/versioning.md
       - Feature store: guide/feature-store.md

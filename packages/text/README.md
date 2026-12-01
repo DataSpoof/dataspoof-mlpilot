@@ -1,9 +1,9 @@
 # dataspoof-mlpilot-text
 
-Text and NLP: language detection, spelling, profanity, PII masking, embeddings.
+Multilingual text and NLP: any language, quality, keywords, topics, search, documents, classifiers, embeddings, drift.
 
 This distribution installs [MLPilot](https://github.com/DataSpoof/dataspoof-mlpilot) with exactly the
-dependencies for **text** (`dataspoof-mlpilot[text,nlp,pii]`), nothing else:
+dependencies for **text** (`dataspoof-mlpilot[text,nlp,pii,text-multilingual,documents]`), nothing else:
 
 ```bash
 pip install dataspoof-mlpilot-text

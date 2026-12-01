@@ -218,21 +218,38 @@ contractions = {"ain't": "am not", "aren't": "are not", "can't": "cannot",
 
 
 
-def preprocess_text(text, remove_stopwords=True):
+def preprocess_text(text, remove_stopwords=True, language="en"):
     """Clean a single text value.
 
-    The heavy work (lowercasing, contraction expansion, URL/mention/special-char/
-    emoji stripping, tokenization and stopword removal) runs in the Rust backend.
-    WordNet lemmatization stays in Python so its output matches the original.
+    English (default): lowercasing, contraction expansion, URL/mention/special-char/emoji stripping,
+    tokenization and stopword removal in the Rust backend, then WordNet lemmatization.
+
+    Any other language (``language="hi"``, ``"ar"``, ``"zh"`` ... or ``"auto"`` to detect it): Unicode
+    normalization, URL/mention/emoji removal, language-aware tokenization (Hindi vowel signs kept,
+    Chinese/Japanese segmented) and that language's stopwords - see ``mlpilot.text``.
     """
     if text is None or not isinstance(text, str):
         return ""
+    if language != "en":
+        from .text.language import detect_language
+        lang = detect_language(text) if language == "auto" else language
+        if lang != "en":
+            return _preprocess_multilingual(text, lang, remove_stopwords)
     stop = list(_stopwords()) if remove_stopwords else []
     cleaned = _rustcore.preprocess_texts([text], stop, remove_stopwords)[0]
     lemmatize = _lemmatizer()
     return " ".join(lemmatize(word) for word in cleaned.split())
 
 
+
+
+def _preprocess_multilingual(text, language, remove_stopwords):
+    from .text import get_stopwords, normalize_text, tokenize
+    norm = normalize_text(text, language=language, urls="remove", emails="remove", mentions="remove",
+                          emoji="remove", punctuation="remove", arabic="standard")
+    words = tokenize(norm, language=language, cjk="auto",
+                     stopwords=get_stopwords(language) if remove_stopwords else None)
+    return " ".join(words)
 
 
 def detect_column_types_and_process_text(df):

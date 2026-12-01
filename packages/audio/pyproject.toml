@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "dataspoof-mlpilot-audio"
 version = "2.4.1"
-description = "MLPilot audio: Audio: FLAC / OGG / MP3 decoding (WAV is built in), quality, features"
+description = "MLPilot audio: Audio intelligence: dataset reports, speech (VAD, diarization, speakers), sound events, anomalies, music, augmentation, AutoAudio, drift"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"

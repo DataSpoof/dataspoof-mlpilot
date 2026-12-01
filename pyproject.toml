@@ -67,6 +67,28 @@ text = [
     "better-profanity>=0.7",
     "pyspellchecker>=0.8",
 ]
+# Word segmenters for Chinese (jieba), Japanese (janome) and Thai (pythainlp), and Traditional <->
+# Simplified Chinese. Without them mlpilot.text still works, using character bigrams.
+text-multilingual = [
+    "jieba>=0.42",
+    "janome>=0.5",
+    "pythainlp>=5.0",
+    "opencc-python-reimplemented>=0.1.7",
+]
+# PDF and Word documents for mlpilot.text.read_document.
+documents = [
+    "pypdf>=4.0",
+    "python-docx>=1.1",
+]
+# Transformer NLP: multilingual sentence embeddings, sentiment / NER / zero-shot / translation /
+# QA / summarization pipelines, fine-tuning with LoRA. Large (PyTorch).
+text-models = [
+    "sentence-transformers>=2.0",
+    "transformers>=4.40",
+    "torch>=2.2",
+    "accelerate>=0.30",
+    "peft>=0.10",
+]
 test = [
     "pytest>=8.0",
 ]
@@ -132,6 +154,36 @@ video = [
     "pillow>=10.0",
     "opencv-python-headless>=4.8,<5",
 ]
+# Deep-learning computer vision for mlpilot.vision: pretrained backbones (ResNet, EfficientNet,
+# ConvNeXt, ViT, Swin, timm), CLIP / SigLIP / DINOv2 / SAM / captioning (transformers), YOLO
+# detection / segmentation / pose (ultralytics), ONNX serving. Large (PyTorch).
+vision-models = [
+    "dataspoof-mlpilot[vision]",
+    "torch>=2.2",
+    "torchvision>=0.17",
+    "timm>=1.0",
+    "transformers>=4.40",
+    "onnxruntime>=1.17",
+]
+# Deep-learning audio for mlpilot.audio: wav2vec 2.0 / HuBERT / WavLM / Whisper / AST / CLAP embeddings,
+# fine-tuning, emotion / language / accent models, EnCodec, TTS (transformers + PyTorch). Large.
+audio-models = [
+    "dataspoof-mlpilot[audio]",
+    "torch>=2.2",
+    "transformers>=4.45",
+    "huggingface_hub>=0.24",
+    "onnxruntime>=1.17",
+]
+# Fast speech-to-text with word timestamps (CTranslate2 Whisper) and SpeechBrain speaker / language models.
+speech = [
+    "dataspoof-mlpilot[audio]",
+    "faster-whisper>=1.0",
+    "speechbrain>=1.0",
+]
+# YOLO models (AGPL-3.0 licensed: check that the licence suits your use).
+yolo = [
+    "ultralytics>=8.3",
+]
 # The multimodal engine over tables mixing text and image / audio / video files.
 multimodal = [
     "dataspoof-mlpilot[image,vision,audio,video,text]",
@@ -164,6 +216,38 @@ feast = [
 ]
 evidently = [
     "evidently>=0.7",            # Evidently drift / performance reports next to the built-in monitoring
+]
+# mlpilot.bigdata: streaming datasets, checkpointed jobs, out-of-core SQL, catalog, encryption, resource monitoring.
+bigdata = [
+    "fsspec>=2024.2",
+    "psutil>=5.9",
+    "duckdb>=1.1",
+    "sqlalchemy>=2.0",
+    "cryptography>=42",
+]
+# Distributed execution for mlpilot.bigdata: Dask and Ray clusters, Optuna search, LightGBM on Dask, metrics export.
+distributed = [
+    "dataspoof-mlpilot[bigdata]",
+    "dask[distributed]>=2024.8",
+    "ray[default]>=2.30",
+    "optuna>=3.0",
+    "prometheus-client>=0.20",
+]
+# Spark back-end (needs a Java runtime).
+spark = [
+    "dataspoof-mlpilot[bigdata]",
+    "pyspark>=3.5",
+]
+# Data lake formats and object stores: Delta Lake, Apache Iceberg, Avro, S3 / GCS / Azure, cron schedules.
+lake = [
+    "dataspoof-mlpilot[bigdata]",
+    "deltalake>=0.20",
+    "pyiceberg>=0.7",
+    "fastavro>=1.9",
+    "s3fs>=2024.2",
+    "gcsfs>=2024.2",
+    "adlfs>=2024.2",
+    "croniter>=2.0",
 ]
 # AWS: Glue Data Catalog + jobs, SageMaker / ECR deployment, aws-sm:// secrets.
 aws = [
@@ -200,7 +284,7 @@ embeddings = [
 ]
 # Everything (what 1.x installed by default, plus every optional connector and integration).
 all = [
-    "dataspoof-mlpilot[nlp,dashboard,pii,llm,text,automl,explain,sql,excel,onnx,serve,optuna,skops,signing,server,image,vision,ocr,audio,video,aws,azure]",
+    "dataspoof-mlpilot[nlp,dashboard,pii,llm,text,text-multilingual,documents,automl,explain,sql,excel,onnx,serve,optuna,skops,signing,server,image,vision,ocr,audio,video,aws,azure,bigdata]",
 ]
 dev = [
     "dataspoof-mlpilot[all,test]",

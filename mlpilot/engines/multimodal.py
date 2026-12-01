@@ -48,7 +48,8 @@ def detect_column_modalities(df: pl.DataFrame, target: str | None = None) -> dic
                         kind = mod
                         break
                 if kind == "tabular" and s.n_unique() > 0.5 * s.len():
-                    chars = float(s.str.len_chars().mean() or 0)  # type: ignore[arg-type]
+                    from ..quality.profile import text_length
+                    chars = text_length(s)                     # CJK characters weigh more than Latin letters
                     words = float(s.str.split(" ").list.len().mean() or 0)  # type: ignore[arg-type]
                     if chars > 30 or words >= 3:               # varied, sentence-like values
                         kind = "text"

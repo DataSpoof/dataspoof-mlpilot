@@ -67,3 +67,11 @@ register_function_namespace(_cleaning, exclude={
     "check_data_types", "check_outliers", "check_skewness", "check_problem_type",
     "print_header", "print_section_header", "preprocess_text", "fix_incorrect_data_types",
 })
+
+
+def __getattr__(name):
+    # mlpilot.text, mlpilot.vision and mlpilot.audio load on first use, so `import mlpilot` stays fast
+    if name in ("text", "vision", "audio", "bigdata"):
+        import importlib
+        return importlib.import_module(f".{name}", __name__)
+    raise AttributeError(f"module 'mlpilot' has no attribute {name!r}")

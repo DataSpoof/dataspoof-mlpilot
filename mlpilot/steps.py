@@ -877,40 +877,74 @@ def convert_currency(df: pl.DataFrame, columns, rates: dict, base: str = "USD") 
 # ─────────────────────────────────────────────────────────────────────────────
 
 def detect_language(df: pl.DataFrame, column: str, out_col: str = None) -> pl.DataFrame:
-    """Add a detected-language column (ISO code) using ``langdetect`` (optional)."""
+    """Add a detected-language column (ISO 639-1 code) for any language.
+
+    Uses ``mlpilot.text.detect_language``: exact script rules (Hindi, Arabic, Chinese, Japanese,
+    Korean, Thai, Bengali, Tamil, Urdu, Persian, Hinglish ...) plus ``langdetect`` when installed.
+    """
     _header(f"Detecting language of '{column}'")
-    from langdetect import detect, DetectorFactory
-    DetectorFactory.seed = 42
+    from .text.language import detect_language as _detect
     out_col = out_col or f"{column}_lang"
 
     def lang(v):
-        try:
-            return detect(str(v)) if v and str(v).strip() else None
-        except Exception:
+        if not v or not str(v).strip():
             return None
-    return df.with_columns(pl.Series(out_col, [lang(v) for v in df[column].to_list()]))
+        code = _detect(str(v))
+        return None if code == "und" else code
+    return df.with_columns(pl.Series(out_col, [lang(v) for v in df[column].to_list()], dtype=pl.String))
 
 
-def filter_by_language(df: pl.DataFrame, column: str, keep: str = "en") -> pl.DataFrame:
-    """Keep only rows whose ``column`` text is detected as language ``keep``."""
+def filter_by_language(df: pl.DataFrame, column: str, keep="en") -> pl.DataFrame:
+    """Keep only rows whose ``column`` text is in language ``keep`` (a code or a list of codes)."""
     _header(f"Filtering rows to language '{keep}'")
+    keep = [keep] if isinstance(keep, str) else list(keep)
     tmp = detect_language(df, column, out_col="__lang__")
-    kept = tmp.filter(pl.col("__lang__") == keep).drop("__lang__")
+    kept = tmp.filter(pl.col("__lang__").is_in(keep)).drop("__lang__")
     print(f"Kept {kept.height} / {df.height} rows")
     return kept
 
 
-def correct_spelling_text(df: pl.DataFrame, columns) -> pl.DataFrame:
-    """Correct spelling in free-text columns using ``pyspellchecker`` (optional)."""
+_SPELL_LANGUAGES = ("en", "es", "fr", "pt", "de", "it", "ru", "ar", "eu", "lv", "nl", "fa")
+_SPELL_SCRIPT = {"ru": "Cyrillic", "ar": "Arabic", "fa": "Arabic"}
+
+
+def correct_spelling_text(df: pl.DataFrame, columns, language: str = "en") -> pl.DataFrame:
+    """Correct spelling in free-text columns using ``pyspellchecker`` (optional).
+
+    ``language``: ``en``, ``es``, ``fr``, ``pt``, ``de``, ``it``, ``ru``, ``ar``, ``eu``, ``lv``, ``nl``, ``fa``,
+    or ``"auto"`` (per text). Texts in other languages, and words in another script, are left untouched,
+    so a Hindi or Chinese review is never "corrected" into English.
+    """
     _header("Correcting spelling in text columns")
     from spellchecker import SpellChecker
-    sp = SpellChecker()
+
+    from .text._unicode import script_of
+    from .text.language import detect_language as _detect
+    checkers: dict = {}
+
+    def lang_of(v):
+        return _detect(str(v)) if language == "auto" else language
+
+    def checker(lang):
+        if lang not in _SPELL_LANGUAGES:
+            return None
+        if lang not in checkers:
+            checkers[lang] = SpellChecker(language=lang)
+        return checkers[lang]
 
     def fix(v):
         if v is None or not str(v).strip():
             return v
+        sp = checker(lang_of(v))
+        if sp is None:
+            return v
+        script = _SPELL_SCRIPT.get(lang_of(v), "Latin")
         out = []
         for w in str(v).split():
+            letters = [c for c in w if c.isalpha()]
+            if not letters or any(c.isdigit() for c in w) or script_of(letters[0]) != script:
+                out.append(w)               # numbers, codes and words in another script stay as written
+                continue
             corrected = sp.correction(w)
             out.append(corrected if corrected else w)
         return " ".join(out)
@@ -920,16 +954,43 @@ def correct_spelling_text(df: pl.DataFrame, columns) -> pl.DataFrame:
     return df
 
 
-def redact_profanity(df: pl.DataFrame, columns, replacement: str = "****") -> pl.DataFrame:
-    """Redact profanity in text columns using ``better_profanity`` (optional)."""
+def redact_profanity(df: pl.DataFrame, columns, replacement: str = "****", words=None,
+                     multilingual: bool = True) -> pl.DataFrame:
+    """Redact profanity in text columns.
+
+    English uses ``better_profanity`` when installed. ``multilingual=True`` also masks words from the
+    built-in seed lexicon for Spanish, French, German, Portuguese, Russian, Hindi, Hinglish, Arabic and
+    Chinese (``mlpilot.text.quality``); ``words`` adds your own list (any language).
+    """
     _header("Redacting profanity")
-    from better_profanity import profanity
-    profanity.load_censor_words()
+    import re as _re
+
+    from .text._unicode import UNSPACED_SCRIPTS, script_of
+    from .text.quality import _TOXIC_ALL
+    try:
+        from better_profanity import profanity
+        profanity.load_censor_words()
+    except ImportError:
+        profanity = None
+    lexicon = set(w.lower() for w in (words or ())) | (set(_TOXIC_ALL) if multilingual else set())
+    spaced = sorted((w for w in lexicon if script_of(w[0]) not in UNSPACED_SCRIPTS), key=len, reverse=True)
+    unspaced = sorted((w for w in lexicon if script_of(w[0]) in UNSPACED_SCRIPTS), key=len, reverse=True)
+    pattern = _re.compile(r"(?<!\w)(?:" + "|".join(map(_re.escape, spaced)) + r")(?!\w)", _re.IGNORECASE) if spaced else None
+
+    def clean(v):
+        if v is None:
+            return None
+        t = str(v)
+        if profanity is not None:
+            t = profanity.censor(t, replacement[0])
+        if pattern is not None:
+            t = pattern.sub(replacement, t)
+        for w in unspaced:
+            t = t.replace(w, replacement)
+        return t
     for col in columns:
         if col in df.columns:
-            df = df.with_columns(pl.Series(
-                col, [profanity.censor(str(v), replacement[0]) if v is not None else None
-                      for v in df[col].to_list()]))
+            df = df.with_columns(pl.Series(col, [clean(v) for v in df[col].to_list()], dtype=pl.String))
     return df
 
 
@@ -937,7 +998,8 @@ def near_duplicate_text(df: pl.DataFrame, column: str, threshold: int = 90,
                         drop: bool = False) -> pl.DataFrame:
     """Flag (or drop) rows whose ``column`` text is a near-duplicate of an earlier row.
 
-    Adds a boolean ``<column>_near_dup`` flag. O(n²) — use on moderate sizes.
+    Adds a boolean ``<column>_near_dup`` flag. O(n²) — use on moderate sizes; for large or
+    non-English data use ``text_dedupe`` / ``mlpilot.text.near_duplicate_groups`` (MinHash, any language).
     """
     _header(f"Detecting near-duplicate text in '{column}' (>= {threshold})")
     from rapidfuzz import fuzz

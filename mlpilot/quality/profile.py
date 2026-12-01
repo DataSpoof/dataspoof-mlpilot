@@ -71,13 +71,30 @@ def semantic_type(series: pl.Series, name: str | None = None) -> str:
         return "datetime_text"
     if u == 2:
         return "binary"
-    avg_len = real.str.len_chars().mean() or 0
+    avg_len = text_length(real)
     avg_words = real.str.count_matches(r"\S+").mean() or 0
+    avg_words = max(avg_words, avg_len / 6)          # scripts without spaces (Chinese, Japanese, Thai)
     if n > 10 and u / n > 0.95:
         return "text" if avg_len > 30 else "identifier"
     if avg_len > 50 or (u / real.len() > 0.5 and avg_words > 3):
         return "text"
     return "categorical"
+
+
+# a Chinese or Japanese character carries about as much as three Latin letters, a Hangul syllable two:
+# weight them so short CJK sentences count as text, not as identifiers
+_CJK_CHARS = r"[\x{3040}-\x{30FF}\x{3400}-\x{4DBF}\x{4E00}-\x{9FFF}\x{F900}-\x{FAFF}]"
+_HANGUL_CHARS = r"[\x{AC00}-\x{D7AF}]"
+
+
+def text_length(series) -> float:
+    """Mean "Latin-equivalent" length of a string series (CJK characters weigh 3, Hangul 2)."""
+    if series.len() == 0:
+        return 0.0
+    base = float(series.str.len_chars().mean() or 0)
+    cjk = float(series.str.count_matches(_CJK_CHARS).mean() or 0)
+    hangul = float(series.str.count_matches(_HANGUL_CHARS).mean() or 0)
+    return base + 2 * cjk + hangul
 
 
 @dataclasses.dataclass
