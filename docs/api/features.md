@@ -374,7 +374,13 @@ vocabulary, compressed with truncated SVD (latent semantic analysis). Everything
 stored as plain JSON, so saved pipelines reproduce the same vectors.
 
 `method="sentence_transformers"`: neural sentence embeddings from a pretrained model
-(`pip install sentence-transformers`); only the model name is stored.
+(`pip install sentence-transformers`); only the model name is stored. `model="auto"` picks
+`all-MiniLM-L6-v2` for English text and `paraphrase-multilingual-MiniLM-L12-v2` (50+ languages)
+otherwise; presets from `mlpilot.text.ENCODER_PRESETS` (`"labse"`, `"e5"`, ...) work too.
+
+`analyzer` (TF-IDF): `"auto"`/`"word"` - Unicode words in any language (Hindi vowel signs
+kept, Chinese/Japanese/Thai as character bigrams); `"char"` - character 2-4-grams, robust for
+morphologically rich languages and typos. Pipelines saved before 2.5 keep their original tokenizer.
 
 By default every column whose semantic type is `text` (long, varied strings) is embedded.
 
@@ -385,5 +391,5 @@ scale learned on the training data, see `mlpilot.compression.quantize_vectors`).
 **Constructor**
 
 ```python
-TextEmbeddings(*, columns=None, method='tfidf_svd', n_components=16, max_features=1000, min_df=2, model='all-MiniLM-L6-v2', drop_original=True, seed=0, dtype='float64', fit_only=None)
+TextEmbeddings(*, columns=None, method='tfidf_svd', n_components=16, max_features=1000, min_df=2, model='auto', drop_original=True, seed=0, dtype='float64', analyzer='auto', fit_only=None)
 ```

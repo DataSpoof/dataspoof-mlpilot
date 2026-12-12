@@ -80,7 +80,9 @@ def test_auth_rbac_and_tokens(hub):
     assert client.get("/api/me", headers=H(new)).status_code == 401
     r = client.get("/health")
     assert r.status_code == 200 and r.headers["X-Frame-Options"] == "DENY" and "script-src 'self'" in r.headers["Content-Security-Policy"]
-    assert "MLPilot Hub" in client.get("/").text and "esc(" in client.get("/ui.js").text
+    assert "MLPilot Hub" in client.get("/classic").text and "esc(" in client.get("/ui.js").text
+    console = client.get("/").text                 # the console when built, else the classic UI
+    assert "MLPilot" in console and "<script" in console
 
 
 def test_runs(hub):

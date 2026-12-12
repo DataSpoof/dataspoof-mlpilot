@@ -37,8 +37,10 @@ class Goal:
     metric: str | None = None                  # metric AutoML optimises (default: chosen for the task)
     min_metrics: dict = dataclasses.field(default_factory=dict)    # test metric floors, e.g. {"roc_auc": 0.85}
     max_metrics: dict = dataclasses.field(default_factory=dict)    # test metric ceilings, e.g. {"rmse": 4.0}
-    time_budget: float = 120.0                 # AutoML search seconds
+    time_budget: float = 120.0                 # training seconds (the AutoML search, or the allocator's time limit)
     include: list | None = None                # AutoML model families (default: all available)
+    trainer: str = "automl"                    # automl | allocate (spend the training time where it pays, mlpilot.mci.allocate)
+    usd_per_point: float | None = None         # trainer=allocate: what +1.0 of the metric is worth
     max_latency_ms: float | None = None        # per-row prediction latency limit
     max_model_mb: float | None = None          # saved model size limit
     budget_usd: float | None = None            # compute budget for the whole run
@@ -110,6 +112,10 @@ class Goal:
             problems.append("use either group or time to split, not both")
         if float(self.time_budget) <= 0:
             problems.append("time_budget must be positive")
+        if self.trainer not in ("automl", "allocate"):
+            problems.append("trainer must be automl or allocate")
+        if self.usd_per_point is not None and float(self.usd_per_point) < 0:
+            problems.append("usd_per_point can't be negative")
         for label, metrics in (("min_metrics", self.min_metrics), ("max_metrics", self.max_metrics)):
             if not isinstance(metrics, dict) or not all(isinstance(v, (int, float)) for v in metrics.values()):
                 problems.append(f"{label} must map metric names to numbers")

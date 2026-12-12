@@ -9,7 +9,7 @@ Generated from the source docstrings. For a task-oriented introduction, read the
 - [`mlpilot.quality.contracts`](#mlpilotqualitycontracts): `ContractError`, `ContractViolation`, `RuleResult`, `ContractResult`, `Contract`
 - [`mlpilot.quality.observability`](#mlpilotqualityobservability): `ObservationIssue`, `ObservationReport`, `DataMonitor`, `ReconciliationReport`, `reconcile`
 - [`mlpilot.quality.pipeline_steps`](#mlpilotqualitypipeline_steps): `QualityWarning`, `QualityGateError`, `ValidateContract`, `QualityGate`
-- [`mlpilot.quality.profile`](#mlpilotqualityprofile): `semantic_type`, `ColumnProfile`, `Profile`, `profile`
+- [`mlpilot.quality.profile`](#mlpilotqualityprofile): `semantic_type`, `text_length`, `ColumnProfile`, `Profile`, `profile`
 - [`mlpilot.quality.schema`](#mlpilotqualityschema): `infer_schema`, `SchemaDiff`, `compare_schemas`
 
 ---
@@ -631,6 +631,14 @@ def semantic_type(series: pl.Series, name: str | None=None) -> str
 ```
 
 What a column *means*, beyond its storage type (see `SEMANTIC_TYPES`).
+
+### `text_length()`
+
+```python
+def text_length(series) -> float
+```
+
+Mean "Latin-equivalent" length of a string series (CJK characters weigh 3, Hangul 2).
 
 ### class `ColumnProfile`
 

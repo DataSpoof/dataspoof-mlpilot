@@ -246,6 +246,8 @@ class Goal:
 | `max_metrics` | `dict` | `dict()` |
 | `time_budget` | `float` | `120.0` |
 | `include` | `list \| None` | `None` |
+| `trainer` | `str` | `'automl'` |
+| `usd_per_point` | `float \| None` | `None` |
 | `max_latency_ms` | `float \| None` | `None` |
 | `max_model_mb` | `float \| None` | `None` |
 | `budget_usd` | `float \| None` | `None` |

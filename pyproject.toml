@@ -200,6 +200,7 @@ agents = [
 ]
 hub = [
     "dataspoof-mlpilot[server]",
+    "croniter>=2.0",             # console schedules (full cron expressions)
 ]
 integrations = [
     "dataspoof-mlpilot[mlflow,dvc,feast,aws,azure]",
@@ -283,8 +284,19 @@ embeddings = [
     "sentence-transformers>=2.0",
 ]
 # Everything (what 1.x installed by default, plus every optional connector and integration).
+# Deep learning (mlpilot.dl): the PyTorch training engine, Optuna search, memory monitoring. Large (PyTorch).
+dl = [
+    "torch>=2.2",
+    "optuna>=3.0",
+    "psutil>=5.9",
+]
+# The Keras 3 backend of mlpilot.dl (runs on TensorFlow, JAX or PyTorch).
+dl-keras = [
+    "dataspoof-mlpilot[dl]",
+    "keras>=3.5",
+]
 all = [
-    "dataspoof-mlpilot[nlp,dashboard,pii,llm,text,text-multilingual,documents,automl,explain,sql,excel,onnx,serve,optuna,skops,signing,server,image,vision,ocr,audio,video,aws,azure,bigdata]",
+    "dataspoof-mlpilot[nlp,dashboard,pii,llm,text,text-multilingual,documents,automl,explain,sql,excel,onnx,serve,optuna,skops,signing,server,image,vision,ocr,audio,video,aws,azure,bigdata,dl]",
 ]
 dev = [
     "dataspoof-mlpilot[all,test]",

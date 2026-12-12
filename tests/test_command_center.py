@@ -252,7 +252,7 @@ def test_platform_glossary_and_ui(cc):
     steps = client.get("/api/studio/steps", headers=H(T["carol"])).json()
     names = {s["name"] for s in steps}
     assert {"impute_missing", "standardize_column_names", "winsorize"} <= names
-    page = client.get("/").text
+    page = client.get("/classic").text          # the classic Command Center (the console is at /)
     for screen in ("Dashboard", "AutoPilot", "Projects", "Data Studio", "Datasets", "Workflow Builder", "Experiments",
                    "Model Registry", "Deployments", "Monitoring", "Governance", "Settings"):
         assert screen in page, screen

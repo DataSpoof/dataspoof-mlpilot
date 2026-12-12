@@ -38,17 +38,20 @@ PACKAGES: dict = {
     "bigdata": {"extras": ["bigdata", "distributed"],
                 "description": "Big data and distributed execution: streaming datasets, Dask / Ray / Spark, "
                                "checkpointed jobs, catalog, governance, workflows, Kubernetes, benchmarks"},
+    "dl": {"extras": ["dl", "dl-keras"],
+           "description": "Deep learning: one training contract for tables, sequences and images (PyTorch, Keras), "
+                          "GPU selection, checkpoints, DDP, hyperparameter search"},
     "serving": {"extras": ["serve", "onnx", "skops", "signing"],
                 "description": "Production serving: WSGI servers, ONNX export, safe formats, model signing"},
     "agents": {"extras": ["llm"], "description": "LLM-assisted goals, narratives and categorical fixes (Claude)"},
-    "hub": {"extras": ["server"], "description": "The MLPilot Hub / Command Center web platform"},
+    "hub": {"extras": ["hub"], "description": "The MLPilot Hub / Command Center web platform"},
     "integrations": {"extras": ["mlflow", "dvc", "feast", "aws", "azure"],
                      "description": "MLflow, DVC, Feast, AWS and Azure bridges"},
     "all": {"extras": ["all"], "description": "Everything"},
 }
 ALIASES = {"image": "vision", "images": "vision", "cv": "vision", "nlp": "text", "speech": "audio", "ml": "tabular",
            "dashboard": "hub", "server": "hub", "llm": "agents", "deploy": "serving",
-           "distributed": "bigdata", "dask": "bigdata", "ray": "bigdata", "spark": "bigdata"}
+           "distributed": "bigdata", "deep-learning": "dl", "torch": "dl", "pytorch": "dl", "keras": "dl", "dask": "bigdata", "ray": "bigdata", "spark": "bigdata"}
 
 
 def distribution(name: str) -> str:

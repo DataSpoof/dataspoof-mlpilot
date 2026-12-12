@@ -3,7 +3,7 @@
 The MLPilot Hub / Command Center web platform.
 
 This distribution installs [MLPilot](https://github.com/DataSpoof/dataspoof-mlpilot) with exactly the
-dependencies for **hub** (`dataspoof-mlpilot[server]`), nothing else:
+dependencies for **hub** (`dataspoof-mlpilot[hub]`), nothing else:
 
 ```bash
 pip install dataspoof-mlpilot-hub

@@ -9,6 +9,7 @@ Generated from the source docstrings. For a task-oriented introduction, read the
 - [`mlpilot.deploy.aws`](#mlpilotdeployaws): `push_image`, `deploy_sagemaker`, `invoke_sagemaker`
 - [`mlpilot.deploy.cli`](#mlpilotdeploycli): `container_command`, `main`
 - [`mlpilot.deploy.export`](#mlpilotdeployexport): `export_model`, `load_skops`, `load_pickle`, `onnx_inputs`, `build_docker`
+- [`mlpilot.deploy.loadtest`](#mlpilotdeployloadtest): `LoadReport`, `load_test`
 - [`mlpilot.deploy.quantize`](#mlpilotdeployquantize): `quantizable_weights`, `quantize_onnx`, `QuantizedVariant`, `QuantizationReport`, `quantize_model`
 - [`mlpilot.deploy.scoring`](#mlpilotdeployscoring): `resolve_model`, `expected_columns`, `model_inputs`, `score`, `batch_score`, `to_records`
 - [`mlpilot.deploy.server`](#mlpilotdeployserver): `RateLimiter`, `validate_records`, `Metrics`, `make_app`, `app_from_registry`, `make_asgi_app`, `serve`
@@ -105,9 +106,10 @@ Score records through the endpoint (the same JSON contract as the REST API).
 
 <sub>Source: [`mlpilot/deploy/cli.py`](https://github.com/DataSpoof/dataspoof-mlpilot/blob/main/mlpilot/deploy/cli.py)</sub>
 
-Command line: `mlpilot serve | score | docker | export | monitor | hub` and the
+Command line: `mlpilot serve | score | docker | export | monitor | loadtest | hub` and the
 model CI/CD steps `train | gate | register | promote | release | latest | deploy-sagemaker | cicd init`, and
-the autonomous engine `plan | run | approve | status`.
+the autonomous engine `plan | run | approve | status`, and `zerogpu` (the Adaptive Compute Engine for data
+larger than RAM: `resources | profile | plan | fit | predict | dedupe | sql | challenge`).
 
 Also available as `python -m mlpilot.deploy ...`.
 
@@ -198,6 +200,93 @@ non-root user, has a health check, and reads `AC_API_KEY` to require an API key.
 routes) or `"azureml"` (Azure ML: `/score`). Every target serves every route.
 `library_spec` pins how the library is installed: default this version from PyPI; or a
 requirement string; or the path of a local wheel/sdist, which is copied into the context.
+
+---
+
+## `mlpilot.deploy.loadtest`
+
+<sub>Source: [`mlpilot/deploy/loadtest.py`](https://github.com/DataSpoof/dataspoof-mlpilot/blob/main/mlpilot/deploy/loadtest.py)</sub>
+
+Load testing for model endpoints and the Hub, with SLO gates for CI.
+
+```python
+rep = load_test("http://127.0.0.1:8000/predict", method="POST", body={"records": [row]},
+                duration=60, concurrency=32, rate=500, slo={"p95_ms": 50, "error_rate": 0.001})
+print(rep.summary()); rep.passed
+```
+
+    mlpilot loadtest http://127.0.0.1:8000/predict -X POST -d @row.json --rate 500 --duration 60 \
+        --p95-ms 50 --max-error-rate 0.001 --out load.json      # exit code 1 when an SLO fails
+
+* **Open model** (`rate`): requests are scheduled at a fixed rate and latency is measured from
+  each request's *scheduled* start, so a slow server can't hide its queueing (no "coordinated
+  omission"). **Closed model** (no `rate`): `concurrency` connections send back to back.
+* One keep-alive connection per worker thread (standard library only).
+* The report has throughput, error rate, latency percentiles (response and service time), a
+  per-second timeline and the SLO verdicts.
+
+### class `LoadReport`
+
+```python
+class LoadReport:
+```
+
+| Field | Type | Default |
+|---|---|---|
+| `url` | `str` | required |
+| `method` | `str` | required |
+| `duration_s` | `float` | required |
+| `concurrency` | `int` | required |
+| `target_rate` | `float \| None` | required |
+| `requests` | `int` | required |
+| `ok` | `int` | required |
+| `errors` | `dict` | required |
+| `rps` | `float` | required |
+| `latency_ms` | `dict` | required |
+| `service_ms` | `dict` | required |
+| `timeline` | `list` | `list()` |
+| `slo` | `dict` | `dict()` |
+| `verdicts` | `list` | `list()` |
+
+#### `LoadReport.error_rate` *(property)*
+
+```python
+error_rate: float
+```
+
+#### `LoadReport.passed` *(property)*
+
+```python
+passed: bool
+```
+
+#### `LoadReport.to_dict()`
+
+```python
+to_dict() -> dict
+```
+
+#### `LoadReport.save()`
+
+```python
+save(path) -> None
+```
+
+#### `LoadReport.summary()`
+
+```python
+summary() -> str
+```
+
+### `load_test()`
+
+```python
+def load_test(url: str, *, method: str='GET', body=None, headers: dict | None=None, duration: float=30.0, concurrency: int=16, rate: float | None=None, warmup: float=1.0, timeout: float=10.0, slo: dict | None=None, ok_status=range(200, 300)) -> LoadReport
+```
+
+Hit `url` for `duration` seconds (after `warmup`) and report; see the module docstring.
+
+`slo` keys: `p50_ms`, `p95_ms`, `p99_ms`, `error_rate` (a fraction), `min_rps`.
 
 ---
 

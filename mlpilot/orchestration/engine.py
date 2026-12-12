@@ -124,7 +124,8 @@ def plan(goal: Goal) -> Workflow:
         StepSpec("quality_gate", "quality_gate", needs=["ingest"]),
         StepSpec("split", "split", needs=["quality_gate"]),
         StepSpec("poisoning_check", "poisoning_check", needs=["split"]),
-        StepSpec("automl", "automl", needs=["poisoning_check"], retries=0),
+        # the training step keeps its id (later steps need it); the allocator can run it instead of AutoML
+        StepSpec("automl", "allocate" if goal.trainer == "allocate" else "automl", needs=["poisoning_check"], retries=0),
         StepSpec("evaluate", "evaluate", needs=["automl"]),
         StepSpec("performance_profile", "performance_profile", needs=["automl"]),
     ]

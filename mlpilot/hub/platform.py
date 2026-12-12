@@ -143,7 +143,8 @@ def _summaries(df: pl.DataFrame) -> dict:
     q = check_quality(df)
     qd = q.to_dict()
     quality = {"score": round(float(q.score), 1), "grade": q.grade, "dimensions": qd.get("dimensions"),
-               "issues": [{k: i.get(k) for k in ("severity", "check", "column", "message")} for i in qd.get("issues", [])[:50]]}
+               "issues": [{**{k: i.get(k) for k in ("severity", "check", "column", "title", "dimension", "affected")},
+                          "message": i.get("detail") or i.get("message")} for i in qd.get("issues", [])[:50]]}
     domain: dict = {}
     try:
         from ..domains import analyze
@@ -1010,3 +1011,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
         from ..domains import glossary, search_terms
         frame = search_terms(q, domain, limit=min(limit, 500)) if q else glossary(domain).head(min(limit, 500))
         return frame.to_dicts()
+
+    deps.policy_failures = _policy_failures      # shared with the console routes (same production policy)
+    deps.load_frame = load_frame
+    deps.save_dataset = save_dataset

@@ -1,0 +1,259 @@
+// Home, Projects, Datasets, Pipelines, AutoML, Audit, Settings and the ML engine pages,
+// on the Hub's existing APIs (projects, datasets, workflows, AutoPilot, audit, tokens, platform).
+import { useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { AlertTriangle, AudioLines, Box, Cpu, Database, FileText, FolderOpen, Image, KeyRound, LayoutGrid, MessageSquareText,
+  Play, Plus, Rocket, ShieldCheck, Sparkles, Table2, Upload, Video, Waves, Workflow, Activity, Gauge } from "lucide-react";
+import { api, auth, useAction, useConsole, useHub, wsPath } from "../lib/api";
+import { useWorkspace } from "../lib/workspace";
+import { ago, bytes, compact, dateTime, metric, num, title as tt } from "../lib/format";
+import { Badge, Button, Card, DataTable, Empty, ErrorBox, KpiCard, KpiRow, Loading, PageHeader, Progress, StatusBadge, cx } from "../components/ui";
+import { Field, inputCls, Modal, Toast } from "../components/controls";
+
+export function Home() {
+  const { workspace, me } = useWorkspace();
+  const ov = useHub<any>("/api/workspaces/{ws}/overview");
+  const dep = useConsole<any>("deployments", { page_size: 5 });
+  const inc = useConsole<any>("incidents", { days: 7 });
+  if (ov.isLoading) return <Loading />;
+  if (ov.error) return <ErrorBox error={ov.error} />;
+  const c = ov.data.counts;
+  const name = me?.name || me?.email || "there";
+  return (
+    <>
+      <PageHeader title={`Welcome back, ${name.split(" ")[0]}`} subtitle={`Workspace ${workspace}: your data science platform at a glance.`}
+        actions={<Link to="/automl"><Button variant="primary" icon={Sparkles}>New AutoPilot run</Button></Link>} />
+      <KpiRow cols={6}>
+        <KpiCard icon={FolderOpen} label="Projects" value={num(c.projects)} />
+        <KpiCard icon={Table2} label="Datasets" value={num(c.datasets)} />
+        <KpiCard icon={Box} label="Models" value={num(c.models)} tone="purple" />
+        <KpiCard icon={Rocket} label="Active Deployments" value={num(c.active_deployments)} tone="green" />
+        <KpiCard icon={ShieldCheck} label="Pending Approvals" value={num(c.pending_approvals)} tone="amber" />
+        <KpiCard icon={AlertTriangle} label="Open Incidents" value={num(inc.data?.kpis.open_incidents)} tone="red" />
+      </KpiRow>
+      <div className="grid gap-4 xl:grid-cols-3">
+        <Card title="Production models" action={<Link to="/monitoring/models" className="text-[13px] font-semibold text-brand-600">Monitoring →</Link>}>
+          <DataTable dense rows={dep.data?.deployments || []} rowKey={(r: any) => r.id} empty="No deployments yet." columns={[
+            { key: "name", header: "Deployment", render: (r: any) => <Link to={`/deployments?selected=${r.id}`} className="font-medium text-brand-600">{r.name}</Link> },
+            { key: "env", header: "Env", render: (r: any) => <StatusBadge status={r.environment === "dev" ? "development" : r.environment} /> },
+            { key: "req", header: "Req (24h)", align: "right" as const, render: (r: any) => compact(r.requests_24h) }]} />
+        </Card>
+        <Card title="Recent AutoPilot runs" action={<Link to="/automl" className="text-[13px] font-semibold text-brand-600">AutoML →</Link>}>
+          <ul className="space-y-2 text-[13px]">{ov.data.recent_runs.map((r: any) => <li key={r.id} className="flex items-center gap-2"><StatusBadge status={r.status} /><span className="min-w-0 flex-1 truncate">{r.goal}</span><span className="text-ink-500">{ago(r.created_at)}</span></li>)}
+            {ov.data.recent_runs.length === 0 && <li className="text-ink-500">No runs yet.</li>}</ul>
+        </Card>
+        <Card title="Activity" action={<Link to="/governance/audit" className="text-[13px] font-semibold text-brand-600">Audit →</Link>}>
+          <ul className="space-y-2 text-[13px]">{ov.data.activity.slice(0, 8).map((a: any) => <li key={a.id} className="flex gap-2"><Activity className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" /><span className="min-w-0 flex-1 truncate">{tt(a.action.replace(".", " "))}: {a.target}</span><span className="shrink-0 text-ink-500">{ago(a.ts)}</span></li>)}</ul>
+        </Card>
+      </div>
+    </>
+  );
+}
+
+export function Projects() {
+  const { workspace } = useWorkspace();
+  const p = useHub<any[]>("/api/workspaces/{ws}/projects");
+  const [open, setOpen] = useState(false);
+  const [f, setF] = useState({ name: "", description: "", domain: "" });
+  const m = useAction(() => api("POST", wsPath(workspace, "/projects"), { ...f, domain: f.domain || null }));
+  return (
+    <>
+      <PageHeader title="Projects" subtitle="Group datasets, models, workflows and runs by business problem." actions={<Button variant="primary" icon={Plus} onClick={() => setOpen(true)}>New Project</Button>} />
+      {p.isLoading ? <Loading /> : p.error ? <ErrorBox error={p.error} /> : (
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {(p.data || []).map((x) => (
+            <Card key={x.id} title={<span className="flex items-center gap-2"><FolderOpen className="h-5 w-5 text-brand-600" />{x.name}</span>} action={<StatusBadge status={x.status} />}>
+              <p className="min-h-[40px] text-[13.5px] text-ink-700">{x.description || "–"}</p>
+              <div className="mt-3 flex flex-wrap gap-3 text-[12.5px] text-ink-700">{x.domain && <Badge tone="purple">{tt(x.domain)}</Badge>}{Object.entries(x.counts || {}).map(([k, v]: any) => <span key={k}>{v} {k}</span>)}</div>
+            </Card>
+          ))}
+          {(p.data || []).length === 0 && <Empty>No projects yet.</Empty>}
+        </div>
+      )}
+      <Modal open={open} onClose={() => setOpen(false)} title="New project" footer={<><Button onClick={() => setOpen(false)}>Cancel</Button><Button variant="primary" disabled={!f.name} loading={m.isPending} onClick={() => m.mutate(undefined, { onSuccess: () => setOpen(false) })}>Create</Button></>}>
+        <div className="space-y-3"><Field label="Name" required><input className={inputCls} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+          <Field label="Description"><input className={inputCls} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
+          <Field label="Industry (optional)"><input className={inputCls} value={f.domain} onChange={(e) => setF({ ...f, domain: e.target.value })} placeholder="retail, banking, healthcare…" /></Field></div>
+        {m.error && <p className="mt-2 text-[13px] text-red-600">{m.error.message}</p>}
+      </Modal>
+    </>
+  );
+}
+
+export function Datasets() {
+  const { workspace } = useWorkspace();
+  const ds = useHub<any[]>("/api/workspaces/{ws}/datasets");
+  const [sel, setSel] = useState<string | null>(null);
+  const detail = useHub<any>(sel ? `/api/datasets/${sel}` : null);
+  const [toast, setToast] = useState<string | null>(null);
+  const up = useAction(async (file: File) => {
+    const fd = new FormData(); fd.append("file", file);
+    const r = await fetch(wsPath(workspace, "/datasets"), { method: "POST", headers: { Authorization: `Bearer ${auth.token}` }, body: fd });
+    const j = await r.json(); if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : "Upload failed"); return j;
+  });
+  const d = detail.data;
+  return (
+    <>
+      <PageHeader title="Datasets" subtitle="Versioned datasets with profiles, quality scores and lineage."
+        actions={<label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-brand-600 px-3.5 py-2 text-[14px] font-semibold text-white"><Upload className="h-4 w-4" />Upload dataset
+          <input type="file" className="hidden" onChange={(e) => e.target.files?.[0] && up.mutate(e.target.files[0], { onSuccess: (r: any) => setToast(`${r.name} v${r.version} uploaded`), onError: (er) => setToast(er.message) })} /></label>} />
+      <div className="grid gap-4 xl:grid-cols-[1.4fr_1fr]">
+        <Card title={`Datasets (${ds.data?.length ?? 0})`}>
+          {ds.isLoading ? <Loading /> : <DataTable rows={ds.data || []} rowKey={(r: any) => r.id} selected={sel} onRowClick={(r: any) => setSel(r.id)} columns={[
+            { key: "name", header: "Name", render: (r: any) => <span className="flex items-center gap-2 font-medium"><Database className="h-4 w-4 text-brand-600" />{r.name}</span> },
+            { key: "v", header: "Versions", align: "right" as const, render: (r: any) => r.versions }, { key: "rows", header: "Rows", align: "right" as const, render: (r: any) => num(r.rows) },
+            { key: "cols", header: "Columns", align: "right" as const, render: (r: any) => num(r.columns) },
+            { key: "q", header: "Quality", render: (r: any) => r.quality_score == null ? "–" : <Badge tone={r.quality_score >= 95 ? "green" : r.quality_score >= 90 ? "amber" : "red"}>{r.quality_score}</Badge> },
+            { key: "zone", header: "Zone", render: (r: any) => r.zone ? tt(r.zone) : "–" }, { key: "c", header: "Updated", render: (r: any) => ago(r.created_at) }]} />}
+        </Card>
+        <Card title={d ? `${d.name} v${d.version}` : "Dataset"}>
+          {!sel ? <Empty>Select a dataset.</Empty> : !d ? <Loading /> : (
+            <div className="space-y-4 text-[13px]">
+              <div className="grid grid-cols-3 gap-2">{[["Rows", num(d.rows)], ["Columns", num(d.columns)], ["Size", bytes(d.size_bytes)]].map(([l, v]) => <div key={l} className="rounded-lg border border-line p-2"><div className="text-ink-700">{l}</div><div className="text-[17px] font-bold">{v}</div></div>)}</div>
+              {d.quality?.dimensions && <div className="space-y-2">{Object.entries(d.quality.dimensions).map(([k, v]: any) => <div key={k} className="grid grid-cols-[100px_1fr_44px] items-center gap-2"><span>{tt(k)}</span><Progress value={v} tone={v >= 95 ? "green" : "amber"} /><span className="text-right">{v}</span></div>)}</div>}
+              <div><div className="mb-1 font-semibold">Issues</div><ul className="space-y-1">{(d.quality?.issues || []).slice(0, 6).map((i: any, n: number) => <li key={n} className="flex gap-2"><AlertTriangle className={cx("h-4 w-4 shrink-0", i.severity === "high" ? "text-red-500" : "text-amber-500")} />{i.title || i.check}: {i.message}</li>)}</ul></div>
+              <div><div className="mb-1 font-semibold">Versions</div>{d.versions.map((v: any) => <div key={v.id} className="flex justify-between border-b border-line py-1 last:border-0"><span>v{v.version}</span><span>{num(v.rows)} rows</span><span>{dateTime(v.created_at)}</span></div>)}</div>
+            </div>
+          )}
+        </Card>
+      </div>
+      <Toast message={toast} onClose={() => setToast(null)} />
+    </>
+  );
+}
+
+export function Pipelines() {
+  const wf = useHub<any[]>("/api/workspaces/{ws}/workflows");
+  const runs = useHub<any[]>("/api/workspaces/{ws}/autopilot/runs");
+  return (
+    <>
+      <PageHeader title="Pipelines" subtitle="Versioned workflows and their runs (plan → train → evaluate → register → deploy)." actions={<Link to="/automl"><Button variant="primary" icon={Plus}>New Pipeline</Button></Link>} />
+      <div className="grid gap-4 xl:grid-cols-2">
+        <Card title={`Workflows (${wf.data?.length ?? 0})`}>
+          <DataTable rows={wf.data || []} rowKey={(r: any) => r.id} empty="No saved workflows." columns={[{ key: "name", header: "Name", render: (r: any) => <span className="flex items-center gap-2"><Workflow className="h-4 w-4 text-brand-600" />{r.name}</span> },
+            { key: "v", header: "Version", render: (r: any) => `v${r.version}` }, { key: "steps", header: "Steps", render: (r: any) => (r.steps || []).length }, { key: "s", header: "Schedule", render: (r: any) => r.schedule || "–" }, { key: "runs", header: "Runs", align: "right" as const }]} />
+        </Card>
+        <Card title={`Runs (${runs.data?.length ?? 0})`}>
+          <DataTable rows={runs.data || []} rowKey={(r: any) => r.id} empty="No runs yet." columns={[{ key: "goal", header: "Goal", render: (r: any) => <span className="line-clamp-1 max-w-[260px]">{r.goal?.description || r.goal?.name || "–"}</span> },
+            { key: "status", header: "Status", render: (r: any) => <StatusBadge status={r.status} /> }, { key: "m", header: "Model", render: (r: any) => r.model_name ? `${r.model_name} v${r.model_version}` : "–" },
+            { key: "c", header: "Started", render: (r: any) => ago(r.created_at) }]} />
+        </Card>
+      </div>
+    </>
+  );
+}
+
+export function AutoML() {
+  const { workspace } = useWorkspace();
+  const ds = useHub<any[]>("/api/workspaces/{ws}/datasets");
+  const runs = useHub<any[]>("/api/workspaces/{ws}/autopilot/runs", undefined, { refetchInterval: 5000 });
+  const [text, setText] = useState("");
+  const [dataset, setDataset] = useState("");
+  const [toast, setToast] = useState<string | null>(null);
+  const plan = useAction(() => api("POST", wsPath(workspace, "/autopilot/plan"), { text, dataset_id: dataset || null }));
+  const run = useAction((goal: any) => api("POST", wsPath(workspace, "/autopilot/runs"), { goal, dataset_id: dataset || null }));
+  const p = plan.data as any;
+  return (
+    <>
+      <PageHeader title="AutoML" subtitle="Describe the goal in plain English: AutoPilot plans and runs the whole workflow with gates and approvals." />
+      <div className="grid gap-4 xl:grid-cols-[1.1fr_1fr]">
+        <Card title="New AutoPilot run">
+          <Field label="Goal" hint='e.g. "predict churn from customer data, AUC at least 0.85, explainable, latency under 100 ms"'>
+            <textarea className={cx(inputCls, "h-24")} value={text} onChange={(e) => setText(e.target.value)} /></Field>
+          <div className="mt-3"><Field label="Dataset"><select className={inputCls} value={dataset} onChange={(e) => setDataset(e.target.value)}><option value="">Select…</option>{(ds.data || []).map((d) => <option key={d.id} value={d.id}>{d.name} v{d.version}</option>)}</select></Field></div>
+          <div className="mt-4 flex gap-2"><Button icon={Sparkles} disabled={text.length < 3} loading={plan.isPending} onClick={() => plan.mutate(undefined)}>Plan</Button>
+            <Button variant="primary" icon={Play} disabled={!p} loading={run.isPending} onClick={() => run.mutate(p.goal, { onSuccess: () => setToast("Run started"), onError: (e) => setToast(e.message) })}>Run</Button></div>
+          {plan.error && <p className="mt-2 text-[13px] text-red-600">{plan.error.message}</p>}
+          {p && <div className="mt-4"><div className="mb-1 text-[13.5px] font-semibold">Plan</div><ol className="space-y-1 text-[13px]">{p.steps.map((s: any, i: number) => <li key={i} className="flex gap-2"><span className="text-ink-500">{i + 1}.</span>{s.tool || s.name}</li>)}</ol></div>}
+        </Card>
+        <Card title="AutoPilot runs">
+          <DataTable rows={runs.data || []} rowKey={(r: any) => r.id} empty="No runs yet." columns={[{ key: "g", header: "Goal", render: (r: any) => <span className="line-clamp-1 max-w-[240px]">{r.goal?.description || r.goal?.name}</span> },
+            { key: "s", header: "Status", render: (r: any) => <StatusBadge status={r.status} /> }, { key: "m", header: "Metric", render: (r: any) => Object.entries(r.metrics || {}).slice(0, 1).map(([k, v]: any) => `${k}: ${metric(v)}`).join("") || "–" },
+            { key: "c", header: "Started", render: (r: any) => ago(r.created_at) }]} />
+        </Card>
+      </div>
+      <Toast message={toast} onClose={() => setToast(null)} />
+    </>
+  );
+}
+
+export function Audit() {
+  const { workspace } = useWorkspace();
+  const a = useHub<any[]>("/api/audit", { workspace_name: workspace, limit: 300 });
+  const v = useHub<any>("/api/audit/verify");
+  return (
+    <>
+      <PageHeader title="Audit Log" subtitle="Tamper-evident: every entry is hash-chained to the one before it." actions={v.data && <Badge tone={v.data.ok !== false ? "green" : "red"}>{v.data.ok !== false ? "Chain verified" : "Chain broken"}</Badge>} />
+      <Card>{a.isLoading ? <Loading /> : a.error ? <ErrorBox error={a.error} /> : <DataTable dense rows={a.data || []} rowKey={(r: any) => String(r.id)} columns={[
+        { key: "ts", header: "Time", render: (r: any) => dateTime(r.ts) }, { key: "actor", header: "Actor" }, { key: "action", header: "Action", render: (r: any) => <code className="text-[12px]">{r.action}</code> },
+        { key: "target", header: "Target", render: (r: any) => <span className="line-clamp-1 max-w-[320px]">{r.target}</span> }, { key: "hash", header: "Hash", render: (r: any) => <code className="text-[11px] text-ink-500">{r.hash?.slice(0, 12)}</code> }]} />}</Card>
+    </>
+  );
+}
+
+export function Settings() {
+  const { workspace } = useWorkspace();
+  const members = useHub<any[]>("/api/workspaces/{ws}/members");
+  const tokens = useHub<any[]>("/api/tokens");
+  const plat = useHub<any>("/api/platform");
+  const [name, setName] = useState("console");
+  const [newTok, setNewTok] = useState<string | null>(null);
+  const create = useAction(() => api("POST", "/api/tokens", { name, days: 90 }));
+  const revoke = useAction((id: string) => api("DELETE", `/api/tokens/${id}`));
+  return (
+    <>
+      <PageHeader title="Settings" subtitle={`Workspace ${workspace}: members, API tokens and platform.`} />
+      <div className="grid gap-4 xl:grid-cols-2">
+        <Card title="Members"><DataTable dense rows={members.data || []} rowKey={(r: any) => r.user_id} columns={[{ key: "name", header: "Name", render: (r: any) => r.name || r.user }, { key: "user", header: "Identity" }, { key: "role", header: "Role", render: (r: any) => <Badge tone="blue">{r.role}</Badge> }]} /></Card>
+        <Card title="Your API tokens">
+          <DataTable dense rows={tokens.data || []} rowKey={(r: any) => r.id} columns={[{ key: "name", header: "Name" }, { key: "c", header: "Created", render: (r: any) => dateTime(r.created_at) }, { key: "e", header: "Expires", render: (r: any) => dateTime(r.expires_at) },
+            { key: "x", header: "", render: (r: any) => !r.revoked && <Button className="!py-1" variant="danger" onClick={() => revoke.mutate(r.id)}>Revoke</Button> }]} />
+          <div className="mt-3 flex gap-2"><input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} /><Button icon={KeyRound} onClick={() => create.mutate(undefined, { onSuccess: (r: any) => setNewTok(r.token) })}>Create</Button></div>
+          {newTok && <div className="mt-3 break-all rounded-lg bg-amber-50 p-3 text-[12.5px] text-amber-800">Copy it now, it won't be shown again:<br /><code>{newTok}</code></div>}
+        </Card>
+        <Card title="Platform" className="xl:col-span-2">
+          {plat.data && <div className="grid gap-4 md:grid-cols-3 text-[13px]"><div>MLPilot <b>{plat.data.version || "source tree"}</b><br />AutoPilot: {plat.data.autopilot_mode}</div>
+            <div><div className="mb-1 font-semibold">Engines</div>{plat.data.engines.map((e: any) => <div key={e.name}>{e.name} {e.available ? "✓" : "– not installed"}</div>)}</div>
+            <div><div className="mb-1 font-semibold">Industry packs</div>{plat.data.domains.length} packs</div></div>}
+        </Card>
+      </div>
+    </>
+  );
+}
+
+const ENGINE: Record<string, { title: string; icon: any; module: string; text: string; install: string; links: [string, string][] }> = {
+  tabular: { title: "Tabular", icon: LayoutGrid, module: "mlpilot (core)", install: "dataspoof-mlpilot-tabular", text: "Cleaning pipelines, quality, features, AutoML, evaluation, SHAP, fairness and model cards for tables.", links: [["AutoML", "/automl"], ["Datasets", "/datasets"], ["Model Compare", "/models/compare"]] },
+  text: { title: "Text (NLP)", icon: MessageSquareText, module: "mlpilot.text", install: "dataspoof-mlpilot-text", text: "50+ languages offline: normalization, tokenization, quality, keyphrases, topics, entities, embeddings, hybrid search, documents, classifiers and drift.", links: [["Datasets", "/datasets"], ["AutoML", "/automl"]] },
+  vision: { title: "Vision (Images)", icon: Image, module: "mlpilot.vision", install: "dataspoof-mlpilot-vision", text: "Dataset intelligence, embeddings, classifiers, detection / segmentation / OCR, annotation, curation, leakage, drift and AutoCV.", links: [["Models", "/models"]] },
+  audio: { title: "Audio (Speech)", icon: AudioLines, module: "mlpilot.audio", install: "dataspoof-mlpilot-audio", text: "Audio dataset intelligence, DSP, augmentation, speech (VAD, diarization, transcription), sound events, music and AutoAudio.", links: [["Models", "/models"]] },
+  video: { title: "Video", icon: Video, module: "mlpilot.media.video", install: "dataspoof-mlpilot-video", text: "Video quality audits, frame sampling, scene cuts, motion features and clip-level features for AutoML.", links: [["Datasets", "/datasets"]] },
+  multimodal: { title: "Multimodal", icon: Waves, module: "mlpilot.engines.multimodal", install: "dataspoof-mlpilot-multimodal", text: "One table mixing values, text and paths to images / audio / video: per-modality features, fusion and modality importance.", links: [["AutoML", "/automl"]] },
+};
+
+export function Engine() {
+  const { modality = "tabular" } = useParams();
+  const nav = useNavigate();
+  const plat = useHub<any>("/api/platform");
+  const e = ENGINE[modality] || ENGINE.tabular;
+  const eng = plat.data?.engines?.find((x: any) => x.name === modality || x.modality === modality);
+  return (
+    <>
+      <PageHeader crumbs={[{ label: "ML Engines" }, { label: e.title }]} title={`${e.title} Engine`} subtitle={e.text} />
+      <div className="grid gap-4 xl:grid-cols-3">
+        <Card title="Status"><div className="flex items-center gap-3"><e.icon className="h-10 w-10 text-brand-600" /><div>
+          <div className="text-[17px] font-bold">{eng ? (eng.available === false ? "Not installed" : "Installed") : plat.isLoading ? "…" : "Available"}</div><div className="text-[13px] text-ink-700">{e.module}</div></div></div>
+          {eng?.available === false && <pre className="mt-3 rounded-lg bg-navy-950 p-3 text-[12px] text-slate-100">pip install {e.install}</pre>}</Card>
+        <Card title="Get started"><div className="flex flex-wrap gap-2">{e.links.map(([l, to]) => <Button key={to} onClick={() => nav(to)}>{l}</Button>)}</div>
+          <p className="mt-3 text-[12.5px] text-ink-500">Python: <code>import mlpilot; mlpilot.{modality === "tabular" ? "AutoML" : modality === "video" ? "media.video" : modality === "multimodal" ? "engines" : modality}</code></p></Card>
+        <Card title="Capability package"><div className="text-[13.5px]"><code>{e.install}</code></div><p className="mt-2 text-[12.5px] text-ink-500">Installs MLPilot with exactly this engine's optional dependencies.</p></Card>
+      </div>
+    </>
+  );
+}
+
+
+export function NotFound() {
+  return <div className="grid place-items-center py-24 text-center"><Gauge className="mb-3 h-10 w-10 text-ink-400" /><h1 className="text-[22px] font-bold">Page not found</h1><Link to="/" className="mt-2 text-brand-600">Go home</Link></div>;
+}
+
+export { Cpu, FileText };

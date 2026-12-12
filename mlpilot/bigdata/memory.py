@@ -60,7 +60,10 @@ def format_size(n: float) -> str:
 
 
 def _gpus() -> list:
+    import sys
     try:
+        if "torch" not in sys.modules and shutil.which("nvidia-smi"):
+            raise ImportError("prefer nvidia-smi: importing torch costs ~150 MB of RAM")
         import torch
         if torch.cuda.is_available():
             out = []

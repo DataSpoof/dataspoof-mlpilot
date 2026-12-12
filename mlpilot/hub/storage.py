@@ -88,6 +88,21 @@ class ArtifactStore:
         tmp.replace(local)
         return local.as_uri()
 
+    def delete(self, uri: str) -> None:
+        """Remove one object (used for superseded training checkpoints only; everything else is immutable)."""
+        if self.fs is not None:
+            if not uri.startswith(self.root + "/"):
+                raise ValueError("Artifact is outside this store")
+            self.fs.rm(f"{self.base}/{uri[len(self.root) + 1:]}")
+            return
+        from urllib.parse import urlparse
+        from urllib.request import url2pathname
+        p = Path(url2pathname(urlparse(uri).path)) if uri.startswith("file:") else Path(uri)
+        resolved = p.resolve()
+        if Path(self.base) not in resolved.parents:
+            raise ValueError("Artifact is outside this store")
+        resolved.unlink(missing_ok=True)
+
     def get(self, uri: str) -> bytes:
         if self.fs is not None:
             if not uri.startswith(self.root + "/"):

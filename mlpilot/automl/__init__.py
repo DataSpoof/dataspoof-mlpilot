@@ -33,6 +33,9 @@ def load_model(path, *, public_key=None):
     if kind == "forecast":
         from ..forecast import Forecaster
         return Forecaster.load(path)
+    if kind == "deep_learning":
+        from ..dl import DLModel
+        return DLModel.load(path)
     raise ValueError(f"{path} is not a saved mlpilot model")
 
 

@@ -145,6 +145,8 @@ jobs:
         with:
           python-version: "3.12"
       - uses: dtolnay/rust-toolchain@stable
+      - name: Feature matrix evidence (every cited test file exists; the table matches the suite)
+        run: python scripts/feature_evidence.py --check
       - name: Python dependency vulnerabilities (pip-audit)
         run: |
           python -m pip install pip-audit

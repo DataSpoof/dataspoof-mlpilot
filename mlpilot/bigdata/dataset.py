@@ -313,10 +313,12 @@ class BigDataset:
         frames = list(self.batches(files=files, columns=columns, filter=filter, batch_rows=10_000_000))
         return pl.concat(frames, how="diagonal_relaxed") if frames else pl.DataFrame()
 
-    def batches(self, *, columns=None, filter=None, batch_rows: int | None = None, memory_budget: Any = "256MB", files=None):
+    def batches(self, *, columns=None, filter=None, batch_rows: int | None = None, memory_budget: Any = "256MB", files=None,
+                readahead: int | None = None):
         """Stream Polars record batches with projection (``columns``) and predicate pushdown (``filter``:
         a dict ``{"col": value | [values] | (">", x)}`` or a pyarrow expression). Batch size adapts
-        to the measured bytes per row so each batch stays within ``memory_budget``."""
+        to the measured bytes per row so each batch stays within ``memory_budget``. ``readahead`` bounds how
+        many batches the scanner decodes ahead (PyArrow's default is 16; memory-constrained callers pass 1-2)."""
         targets = files or self.tabular_files
         by_fmt: dict = {}
         for f in targets:
@@ -335,7 +337,15 @@ class BigDataset:
                 continue
             dset = self._arrow_dataset(fs, fmt)
             cols = None if columns is None else [c for c in columns if c in dset.schema.names]
-            scanner = dset.scanner(columns=cols, filter=expr, batch_size=batch_rows or batcher.size)
+            ra: dict = {}
+            if readahead is not None:
+                # memory-bounded scan: no pre-buffering of whole column chunks, one decode thread and at most
+                # `readahead` batches decoded ahead (210 MB of Arrow buffers -> 34 MB on a 2M-row file)
+                import pyarrow.dataset as pads
+                ra = {"batch_readahead": max(0, readahead), "fragment_readahead": 1, "use_threads": False}
+                if fmt == "parquet":
+                    ra["fragment_scan_options"] = pads.ParquetFragmentScanOptions(pre_buffer=False, buffer_size=1 << 20)
+            scanner = dset.scanner(columns=cols, filter=expr, batch_size=batch_rows or batcher.size, **ra)
             for rb in scanner.to_batches():
                 if rb.num_rows == 0 and columns != []:
                     continue

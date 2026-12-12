@@ -5,6 +5,323 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
 
 ## [Unreleased]
 
+### Added: value of computation
+- **`mlpilot.mci.allocate`** decides where compute goes, one computation at a time, under a budget
+  ([guide](https://dataspoof.github.io/dataspoof-mlpilot/guide/compute-intelligence/#decide-where-compute-goes)).
+  - **What it can run**, across the lifecycle:
+    - each model family on 10%, 30% or all of the rows;
+    - date features;
+    - tuning rounds sized to the budget;
+    - an ensemble;
+    - your own data, feature or model steps (`Action`).
+  - **How it chooses.** It runs whatever has the highest net value: the expected improvement over the
+    best model so far, worth `Utility.usd_per_point`; plus, for small-sample runs, the value of the
+    information they give about the full run; minus the expected cost at the machine's price. It stops
+    when nothing is worth its cost or the budget can't pay for more.
+  - **The result** explains every decision: the predicted range next to the actual result, the
+    predicted time next to the actual time, and the alternatives it beat. Quality is reported on a
+    test split kept apart from the decisions.
+  - **`ComputeLedger`** records every prediction and outcome (JSON lines). **`OutcomeModel`** learns
+    from it: score and time bias per kind of action, weighted by how similar the data is; failure
+    risk; and calibrated ranges. A single stalled run can move a time correction by at most ×12.
+  - **In the Hub and Console:** **Intelligent Execution → Allocate compute**
+    (`POST /api/workspaces/{ws}/allocations`).
+    - The allocation runs as a job. Decisions stream in live, and the workspace's past allocations
+      are the ledger it learns from.
+    - Approving `best` registers the model the allocation chose, as it is; approving `automl` retrains
+      the winning families with AutoML and compares the result with the allocation's expectation.
+  - `AllocationResult.save(path)` writes the chosen model in AutoML's format, with its tuned settings and
+    kept MLPilot steps, so `mlpilot.load_model` and the Hub read it. `exportable` says why one can't be saved.
+  - A full run's value now includes the first tuning round it unlocks (option value).
+  - CLI: `mlpilot allocate data.csv --target churn --budget 1 --worth 3 --save model/`, with a persistent ledger
+    (`~/.mlpilot/compute-ledger.jsonl`).
+  - Orchestration goals take `trainer: allocate` (and `usd_per_point`) to train with the allocator instead of AutoML.
+  - AutoBI: a gauge's target can be set in the dashboard editor; shaded maps have a colour scale and bubble maps
+    a size key; the Hub demo has a web conversion-funnel dataset and a Conversion Funnel dashboard.
+
+### Added: AutoBI, automatic dashboards and AI business intelligence
+- **`mlpilot.autobi`** ([guide](https://dataspoof.github.io/dataspoof-mlpilot/guide/autobi/)).
+  `auto_dashboard(df)` reads a table, finds its KPIs and picks the charts worth showing. Every number is
+  computed from the data.
+  - **The semantic model** (`infer`) gives each column a role, a business meaning, an aggregation and a
+    format. KPIs (revenue, orders, customers, average order value, units) are defined once, so every
+    chart, answer and report agrees. Overrides are checked against allowed values.
+  - **Queries are JSON specs, never SQL text.**
+    - `validate` checks every column, aggregation and operator against allow-lists and caps the rows.
+      It always adds the model's mandatory row filters.
+    - Specs run in Polars; the SQL is rendered only for people to read.
+    - Relative time ranges are anchored to the data's latest date.
+    - Partial first and last periods are flagged.
+  - **Ask MLPilot AI** (`ask`) handles plain-English questions: trends, top N, share, two groupings,
+    compare, two measures, forecasts, anomalies, distributions, filters and time ranges.
+    - It works offline with rules. With an API key it uses Claude on the schema only, never rows.
+    - Claude's spec is validated like any other and falls back to the rules on any problem.
+    - The answer sentence is computed from the result rows.
+  - **Dashboards** are versioned specs: add, retype, move, resize and remove tiles, default filters, and
+    alert rules (`lt`, `gt`, `change_lt`, `change_gt`).
+  - **Insights**: growth, leaders, movers, unusual days, customer concentration, weekday against weekend,
+    correlations and data quality, each with its evidence.
+  - **Forecasts and anomalies**: forecasts use Holt's damped trend with seasonality, 95% intervals and a
+    backtest; anomalies use a robust z-score.
+  - **Reports** come from six templates, a prompt (unanswerable parts are listed, not invented) or a
+    dashboard. They export to HTML, Excel (native charts) and PDF.
+  - **Chart types**: number, gauge, line, area, bar, horizontal bar, stacked and grouped bar, combo (bar
+    and line on two axes), donut, treemap, funnel, waterfall, map, heatmap, table, histogram, box plot,
+    scatter, bubble, forecast and anomalies. Each is recommended where it fits, can be asked for by name
+    or by intent ("what drove revenue"), switches in place, and draws in the console and in all three
+    exports.
+    - Waterfalls bridge two periods' totals by category, and zoom the axis (saying so) when the changes
+      would be slivers.
+    - Gauges compare with a target from the question or the KPI (`KPI.target`), or else the previous
+      period.
+    - Box plots use Tukey whiskers and count the outliers.
+    - Maps place values with built-in gazetteers (Indian states, cities, countries, US states).
+      `geo.register_shapes` or `AC_AUTOBI_SHAPES` adds boundary shapes for shaded regions. Shape and data
+      names are matched through the same aliases ("Jammu & Kashmir" and "J&K"). A shape set's
+      `attribution` is printed under every map that uses it, in the console and the exports.
+  - The demo sales data has a `state` column (from the city).
+  - **Model performance dashboards**: metrics, confusion matrix, ROC curve, feature importance, drift by
+    feature, and metrics across versions.
+- **The Hub's AutoBI routes** (`/api/workspaces/{ws}/autobi/...`, `/api/autobi/...`).
+  - Per-dataset semantic settings. Row filters are admin-only and always enforced.
+  - Overview, query, render and ask (audited).
+  - Saved dashboards with folders, search, favourites, private or workspace access, sharing, 30 kept
+    versions with restore, refresh and auto refresh. Tripped alert rules open alerts.
+  - Reports with daily, weekly, monthly or cron schedules, run by the Hub scheduler, with exports.
+  - Model dashboards from the registry.
+  - Everything is workspace-scoped and checked by role.
+- **The console's AutoBI section**: Overview, Interactive Analysis (fields panel, pivot, correlation,
+  distribution, map, advanced SQL, AI Co-Pilot), Reports (AI Report Builder, templates, schedules,
+  preview, downloads), Saved Dashboards (folders, grid or list, a details panel with auto refresh, tags,
+  sharing and versions; a dashboard page with edit mode and alert rules) and Model Performance.
+- The demo seeds a simulated INR sales dataset with dashboards, folders and reports. It is labelled as
+  simulated in the audit log.
+
+### Changed
+- A route can now set its own (stricter) Content-Security-Policy. The Hub's default applies only when
+  the route sets none. Report exports use `default-src 'none'`.
+
+### Added: ZeroGPU, machine learning on data larger than RAM
+- **`mlpilot.zerogpu` and `MLPilot.Engine`: the Adaptive Compute Engine** ([guide](https://dataspoof.github.io/dataspoof-mlpilot/guide/zerogpu/)).
+  `Engine(execution="adaptive", max_memory="4GB", max_disk="100GB", accelerator="cpu", workers=4)`
+  works on files, folders, globs, buckets or frames, and never loads the whole dataset.
+  - `plan()` answers eight questions: dataset size, available RAM, cores, SSD, incremental algorithms,
+    what spills, what can be skipped, and the cheapest plan that keeps the quality.
+  - `plan()` compares ZeroGPU (streaming, out-of-core, in-memory sample), Hybrid (CUDA where it helps)
+    and Distributed plans on estimated peak RAM, temporary SSD, runtime, quality and cost.
+  - Estimates come from measurements: Parquet footers, a timed read, pilots on three sample sizes in a
+    separate process, and a memory model calibrated on real runs.
+  - `fit()` runs the chosen plan under a memory governor and reports metrics, runtime, CPU time, peak RAM,
+    disk read and written, spill, throughput and cost, each next to its prediction.
+  - `fit()` checkpoints as it goes; `resume=True` continues after a crash or a budget stop.
+  - `predict()` streams scores to Parquet; `sql()`, `aggregate()` and `dedupe()` run DuckDB under the
+    budget, spilling to SSD.
+- **Incremental and external-memory learners.**
+  - SGD logistic and linear, naive Bayes (exact merge), a PyTorch MLP, mini-batch k-means,
+    incremental PCA, and a reservoir or window anomaly detector.
+  - XGBoost external memory (quantised pages on SSD, checkpoints every 10 rounds).
+  - In-memory gradient boosting and random forests on all rows, or on the largest sample that fits.
+  - Data-parallel worker processes or a Dask cluster, with parameter averaging after every pass.
+- **Algorithm substitution is never silent.** An algorithm that can't fit raises `SubstitutionRequired`,
+  which lists the alternatives with their quality next to the requested one. You approve one with
+  `approve_substitution=`, and the approver and time are recorded.
+- **Data reduction.**
+  - Column pruning (identifiers, constants, mostly-null columns).
+  - Predicate pushdown from row-group statistics.
+  - Adaptive sample sizes and permutation-importance feature selection.
+  - Exact (DuckDB) or Bloom-filter dedupe.
+  - Incremental aggregation over new files.
+  - A one-pass profile with HyperLogLog, KLL quantiles and top-k: a few MB per column at any size.
+- **Rust sketches** (`src/sketch.rs`): HyperLogLog, KLL quantiles, Bloom filter, signed feature hashing and
+  stable string hashing, all with the GIL released. Pure-NumPy fallbacks give byte-identical results.
+- **The MLPilot 100GB Challenge** (`mlpilot zerogpu challenge`): synthetic fraud data, then profile,
+  aggregate, dedupe, train, score and crash-and-resume.
+  - Each workload runs on MLPilot, pandas, Polars and DuckDB, each in a fresh process under the same
+    memory limit enforced by a watchdog.
+  - The report records peak RAM, time, disk I/O, AUC, cost and failures. Untested configurations are
+    marked "not run".
+- **`mlpilot zerogpu resources | profile | plan | fit | predict | dedupe | sql | challenge`.**
+- **Console: Compute → ZeroGPU.** Plan a dataset under a budget, see the eight answers and the plan
+  comparison, approve a substitution, train, and see predicted against actual. Hub endpoints:
+  `POST /api/workspaces/{ws}/zerogpu/plans`, `POST /api/compute/jobs/{id}/zerogpu-fit`,
+  `GET /api/workspaces/{ws}/console/zerogpu`.
+  - A **budget explorer** under the plan table: drag the memory budget and see which plans fit, the best
+    expected quality at that budget, and re-plan at it with one click.
+- **Measured benchmark** ([ZeroGPU benchmark](https://dataspoof.github.io/dataspoof-mlpilot/benchmarks/zerogpu/)):
+  1 GB / 28.6M rows under a 1.5 GB limit. MLPilot ran every workload; pandas and Polars were killed on every
+  workload; DuckDB ran its SQL workloads. Failures, the dedupe error rate and the unrun matrix rows are reported.
+- `fit(..., checkpoint_seconds=30)`: a time floor between streaming checkpoints. On the 1 GB benchmark the
+  crash-and-resume pair wrote 520 MB instead of 4.4 GB to SSD, with the same AUC.
+
+### Added: console interaction and motion
+- **Command palette (Ctrl/⌘ K)**: jump to any page, search datasets, projects, models, deployments and jobs,
+  and run actions (refresh, settings, sign out) from the keyboard. No open/close animation: it has to feel
+  instant.
+- **Navigation on phones and tablets**: below 1024 px the sidebar opens as a drawer from a menu button, and a
+  search button opens the palette. Before, there was no navigation at all on small screens.
+- **A motion system** (`console/src/index.css`) used by the shared components: strong ease-out curves, at
+  most 250 ms for anything the user triggers, transform and opacity only, and reduced-motion support.
+  - Popovers scale in from their trigger; modals fade and scale in, centred.
+  - Buttons press (`scale(0.97)`).
+  - The tab underline slides between tabs.
+  - Progress bars and toggles move with transforms.
+  - Hover styles apply only on devices that really hover.
+- Modals move focus inside on open, return it to the trigger on close, and lock page scroll. Menus and popovers
+  close on Esc.
+- Toasts enter from and leave towards the bottom, pause their timer on hover and while the tab is hidden, can
+  be dismissed, and announce errors to screen readers.
+
+### Changed
+- `BigDataset.batches(readahead=N)` now scans with bounded memory: no pre-buffering, one decode thread and
+  at most N batches decoded ahead. On a 2M-row file, Arrow buffers dropped from 210 MB to 34 MB.
+- `mlpilot.bigdata` no longer imports PyTorch to look for GPUs when `nvidia-smi` is available.
+- `Engine.sql` reads results through a DuckDB relation (zero copy) instead of a DB-API result, which copied the
+  rows once more.
+
+### Fixed
+- `Engine.sql(query, frame)` failed with `TypeError: unhashable type: 'DataFrame'` for any in-memory input.
+- Console: `text-ink-600`, `bg-ink-100` and `bg-ink-50` were used in seven places but missing from the theme, so
+  that text inherited its colour and those surfaces had no background.
+- Console: cards in grid columns grew to the width of their tables instead of letting the table scroll, which
+  made pages wider than a phone screen. Lineage and lake-zone diagrams now scroll inside their cards.
+
+### Added: compute and business intelligence
+- **`mlpilot.mci`: measure, skip, predict and plan before spending compute** ([guide](https://dataspoof.github.io/dataspoof-mlpilot/guide/compute-intelligence/)).
+  - `Profiler` / `profile_pipeline`: time, CPU, memory and I/O per stage, the bottleneck, and what to do
+    about it.
+  - `ComputeCache`: reuses function results and unchanged pipeline prefixes, fitted state included.
+  - `estimate_frame`, `estimate_training`, `learning_curve`: memory, out-of-memory risk, the largest
+    batch that fits, time, cost and expected quality, measured on samples and pilot runs.
+  - `Goal`, `plan_goal`, `execute`: candidate plans with predicted quality, time, cost and memory, a
+    recommendation with its reasons, and the real run compared with the prediction.
+- **Intelligent Execution in the Console.** Describe the outcome: a dataset, a target, a quality
+  threshold, a budget and a time limit. The Hub pilots candidate plans and predicts each one's results.
+  **Run this plan** runs it as a real job that registers the model, and the screen shows predicted
+  against actual.
+- **Estimate before training.** **Estimate** in the deep-learning training dialog shows time, cost, peak
+  memory, out-of-memory risk and the largest batch that fits, measured with a few real steps.
+- **Cost & Usage.** Spend by project, user, experiment, cluster and job type; the unattributed share;
+  idle clusters and over-sized clusters with their waste per day; the projected monthly spend.
+- **Business value and a retraining advisor.** Set what a correct positive and each error are worth.
+  Model Monitoring then shows the model's value per day, the money lost to degradation, and whether
+  retraining pays back within your horizon. **Retrain now** (`POST .../models/{name}/retrain`) retrains
+  on the newest data.
+- **Experiment insights.** Runs that exactly repeat an earlier one, with what they cost; compute spent on
+  failed runs; and which parameters moved the primary metric.
+- **Environment capture.** Runs logged with `HubClient` record Python, the platform and key package
+  versions as `env.*` tags. Compare highlights the ones that differ, and the run manifest lists them.
+- **[Problem coverage](https://dataspoof.github.io/dataspoof-mlpilot/problem-coverage/).** 100 problems
+  ML teams report with existing platforms, each mapped to what MLPilot does about it: 71 addressed,
+  26 partly, 3 not yet.
+
+### Fixed
+- The Console shows the server's validation message (field and reason) instead of
+  "Unprocessable Content".
+
+### Added: deep learning, the Data Science Workspace, compute workers, load testing
+- **`mlpilot.dl`: one training contract for deep learning** ([guide](https://dataspoof.github.io/dataspoof-mlpilot/guide/deep-learning/)).
+  `train(data, TrainSpec)` returns the model, the per-epoch history, the best metrics, checkpoints and a
+  reproducibility manifest.
+  - Tables (MLP, FT-Transformer), sequences (LSTM, GRU, RNN, 1-D CNN, Transformer) and images (CNN), or
+    your own registered model.
+  - PyTorch first, with a Keras 3 adapter.
+  - Mixed precision; early stopping; atomic checkpoints with exact resume; DDP under `torchrun`; GPU
+    selection and memory monitoring; Optuna search with pruning.
+  - Saved models load with `torch.load(weights_only=True)` and work in the registry, batch jobs and
+    serving.
+  - New extras: `dl`, `dl-keras`, and a slim `dataspoof-mlpilot-dl` package.
+- **Data Science Workspace in the Console** ([guide](https://dataspoof.github.io/dataspoof-mlpilot/guide/workspace/)):
+  - notebooks on real Jupyter kernels: one per notebook, signed in as the user with a short-lived
+    token, `.ipynb` import / export, opt-in with `AC_HUB_NOTEBOOKS=1`;
+  - a Python console;
+  - a SQL editor over the workspace's datasets (DuckDB, with file and network access off);
+  - a data explorer (distributions, correlations, scatter, group-by).
+- **Experiments studio:**
+  - step-wise metric history, run artifacts and checkpoints;
+  - the notebook and git commit each run came from;
+  - side-by-side comparison of up to ten runs (metrics, differing parameters, curves, artifacts,
+    cost);
+  - a reproducibility manifest per run.
+  - `HubClient` gains `dataset()`, `sql()`, `upload_dataset()`, `run()` (a context manager),
+    `log(step=)` and `log_artifact()`.
+- **Compute workers** ([guide](https://dataspoof.github.io/dataspoof-mlpilot/guide/workers/)):
+  - deep-learning training jobs from the Console or API: in the Hub, or on a cluster's worker;
+  - `mlpilot hub worker` claims a cluster's queued jobs (compare-and-set) and runs training, batch
+    scoring or allowed commands;
+  - it streams progress, metrics and logs, honours pause and cancel, and sends heartbeats with its
+    hardware;
+  - GPU hours and cost per job;
+  - `--backend kubernetes` runs each job as a Kubernetes Job with GPU requests;
+  - schedules can carry the command a worker runs;
+  - training jobs can be re-run (`/retrain`).
+- **Automated retraining:** remediating a drift incident retrains the model on the newest version of
+  its data (its training spec, or AutoML with the same algorithm). The new version goes through
+  approval.
+- **`mlpilot loadtest`** ([guide](https://dataspoof.github.io/dataspoof-mlpilot/guide/load-testing/)):
+  - open and closed load models, without coordinated omission;
+  - latency percentiles, a per-second timeline, a JSON report;
+  - SLO gates that fail the exit code.
+- **Evidence-generated feature matrix:** `scripts/feature_evidence.py` writes the tests-per-file table
+  into the feature matrix. CI checks that every cited test file exists and that the table is current.
+  The feature matrix and the enterprise gap audit now describe the current code.
+- A [product blueprint](https://dataspoof.github.io/dataspoof-mlpilot/product-blueprint/): the six
+  studios, what is built, and what is left in order.
+- The demo workspace adds:
+  - experiment runs for every model;
+  - a real FT-Transformer training (history, artifacts, job);
+  - a starter notebook.
+
+### Added: the MLPilot Console (enterprise web interface)
+A new web application for the Hub, served at `/`. The previous Command Center stays at `/classic`.
+It is built with React, TypeScript, Vite, Tailwind CSS, TanStack Query and Recharts, into
+`mlpilot/hub/web`, so it needs no separate server. See the
+[guide](https://dataspoof.github.io/dataspoof-mlpilot/guide/console/).
+
+- **Screens:**
+  - Compute;
+  - Data Lake;
+  - Model, Data and Drift monitoring, Alerts & Incidents;
+  - Deployments, the Deploy Model wizard, the Deployment Registry, Release & Rollback, A/B Testing,
+    Batch Jobs;
+  - the Model Registry, Model Compare and Model Serving;
+  - Home, Projects, Datasets, Pipelines, AutoML, Governance, the Audit Log, Settings, and the ML engine
+    pages.
+  - Global search and notifications.
+- **Console API (`mlpilot.hub.console_api`):** new tables for clusters, jobs, metric time series,
+  request logs, connectors, alerts, incidents, drift reports, A/B tests, schedules, container images
+  and Python environments. Existing databases gain
+  them, and the new columns, in place.
+- **Real computations, not mock-ups:**
+  - drift reports from `mlpilot.monitoring` (with per-segment drift and an alert on high drift);
+  - lake datasets of any size registered in place through `mlpilot.bigdata`;
+  - batch jobs that really score a dataset with a registered model;
+  - an A/B significance test (Welch);
+  - pre-deployment checks: artifact checksum, model load, health prediction, Docker context, policy;
+  - evidence-based incident root cause, with remediation that queues retraining;
+  - connector tests, refusing plaintext credentials.
+- **Compute, Governance and Tabular screens:**
+  - Clusters: per-cluster cost, utilization (CPU, GPU, memory, disk), events, autoscaling rules,
+    scale / stop / restart;
+  - Jobs: filters, pagination, trends and a detail panel with logs, artifacts and live utilization;
+  - Scheduling: cron and one-time schedules with dependencies, timeouts and retries; a run calendar and
+    SLA, on-time and missed-run health. Batch schedules really run in the Hub; the others queue a job
+    for their cluster's worker. They fire on `POST /api/workspaces/{ws}/schedules/tick` or with the
+    Hub's own ticker (`AC_HUB_SCHEDULER=1`);
+  - Images & Environments: container images pushed by CI, pulls, builds and vulnerability scans (Trivy
+    on the Hub when installed), pinned Python environments (from requirements or captured from the
+    Hub), and generated Dockerfiles;
+  - Governance overview: asset compliance, compliance trend, AI risk, policy violations from the audit
+    log, the model lifecycle, lineage, audit activity, and a regulatory self-assessment (clearly not a
+    certification);
+  - the Tabular engine overview: datasets, storage, quality, usage, issues, profiling and lineage.
+- **Telemetry endpoints** for cluster agents, model servers, routers and pipelines.
+- **`mlpilot hub demo`:** a demo workspace with real models, approvals, checks, drift and jobs. The
+  traffic and utilization history in it is simulated, and the audit log says so.
+- **Also:**
+  - the `hub` extra now includes `croniter` (full cron expressions for schedules);
+  - the Hub keeps the `affected` row count and title of quality issues;
+  - the members API returns display names.
+
 ### Added: big data and distributed execution (`mlpilot.bigdata`)
 MLPilot can now work on datasets larger than memory. A dataset is a set of files, partitions and
 record batches, and it is never loaded into RAM whole. Work streams through a local, Dask, Ray or Spark

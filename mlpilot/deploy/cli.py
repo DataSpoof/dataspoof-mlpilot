@@ -1,6 +1,7 @@
-"""Command line: ``mlpilot serve | score | docker | export | monitor | hub`` and the
+"""Command line: ``mlpilot serve | score | docker | export | monitor | loadtest | hub`` and the
 model CI/CD steps ``train | gate | register | promote | release | latest | deploy-sagemaker | cicd init``, and
-the autonomous engine ``plan | run | approve | status``.
+the autonomous engine ``plan | run | approve | status``, and ``zerogpu`` (the Adaptive Compute Engine for data
+larger than RAM: ``resources | profile | plan | fit | predict | dedupe | sql | challenge``).
 
 Also available as ``python -m mlpilot.deploy ...``.
 """
@@ -98,6 +99,22 @@ def main(argv=None):
     m.add_argument("--monitor", required=True, help="monitor JSON saved with Monitor.save()")
     m.add_argument("--input", required=True)
 
+    lt = sub.add_parser("loadtest", help="load-test a model endpoint or the Hub, with SLO gates (exit 1 on a failed SLO)")
+    lt.add_argument("url")
+    lt.add_argument("-X", "--method", default="GET")
+    lt.add_argument("-d", "--data", help="request body: JSON text, or @file")
+    lt.add_argument("-H", "--header", action="append", default=[], help="'Name: value' (repeatable)")
+    lt.add_argument("--duration", type=float, default=30.0, help="seconds (after a 1 s warm-up)")
+    lt.add_argument("--concurrency", type=int, default=16)
+    lt.add_argument("--rate", type=float, help="requests per second (open model); without it, back-to-back")
+    lt.add_argument("--timeout", type=float, default=10.0)
+    lt.add_argument("--p50-ms", type=float)
+    lt.add_argument("--p95-ms", type=float)
+    lt.add_argument("--p99-ms", type=float)
+    lt.add_argument("--max-error-rate", type=float)
+    lt.add_argument("--min-rps", type=float)
+    lt.add_argument("--out", help="write the JSON report here")
+
     h = sub.add_parser("hub", help="run / administer the MLPilot Hub server")
     hsub = h.add_subparsers(dest="hub_cmd", required=True)
     hs = hsub.add_parser("serve", help="start the Hub (uvicorn)")
@@ -107,20 +124,90 @@ def main(argv=None):
     ha = hsub.add_parser("create-admin", help="create a platform admin and print an API token (once)")
     ha.add_argument("--name", default="admin")
     ha.add_argument("--email")
+    hd = hsub.add_parser("demo", help="create a demo workspace for the console (real models, simulated traffic)")
+    hd.add_argument("--workspace", default="demo")
+    hd.add_argument("--rows", type=int, default=6000)
+    hd.add_argument("--train-budget", type=float, default=8.0, help="AutoML seconds per model")
+    hw = hsub.add_parser("worker", help="run a cluster's queued jobs (training, batch scoring, commands) for the Hub")
+    hw.add_argument("--url", help="Hub URL (default: $AC_HUB_URL)")
+    hw.add_argument("--workspace", required=True)
+    hw.add_argument("--cluster", required=True, help="cluster name or id")
+    hw.add_argument("--name", help="worker name (default: host-pid)")
+    hw.add_argument("--backend", choices=["process", "kubernetes"], default="process")
+    hw.add_argument("--allow-commands", action="store_true", help="also run jobs that carry a shell command (ETL steps)")
+    hw.add_argument("--poll", type=float, default=5.0, help="seconds between claims when idle")
+    hw.add_argument("--once", action="store_true", help="run at most one job, then exit")
+    hw.add_argument("--image", help="kubernetes: container image with mlpilot installed")
+    hw.add_argument("--namespace", default="default", help="kubernetes namespace")
+    hw.add_argument("--token-secret", default="mlpilot-worker-token", help="kubernetes Secret holding the Hub token (key: token)")
+    hr = hsub.add_parser("run-job", help="run one claimed job (used inside a Kubernetes pod)")
+    hr.add_argument("job_id")
+    hr.add_argument("--allow-commands", action="store_true")
 
     _pipeline_parsers(sub)
     _engine_parsers(sub)
+    from ..zerogpu.cli import add_parser as _zerogpu_parser
+    _zerogpu_parser(sub)
     args = p.parse_args(argv)
+    if args.cmd == "zerogpu":
+        from ..zerogpu.cli import run as _zerogpu_run
+        return _zerogpu_run(args)
     if args.cmd in _PIPELINE:
         return _run_pipeline(args)
     if args.cmd in _ENGINE:
         return _run_engine(args)
     if args.cmd == "container":
         return _container()
+    if args.cmd == "loadtest":
+        from pathlib import Path as _P
+
+        from .loadtest import load_test
+        body = None
+        if args.data:
+            body = _P(args.data[1:]).read_bytes() if args.data.startswith("@") else args.data.encode()
+        hdrs = {k.strip(): v.strip() for k, v in (h.split(":", 1) for h in args.header)}
+        if body is not None and not any(k.lower() == "content-type" for k in hdrs):
+            hdrs["Content-Type"] = "application/json"
+        slo = {k: v for k, v in {"p50_ms": args.p50_ms, "p95_ms": args.p95_ms, "p99_ms": args.p99_ms, "error_rate": args.max_error_rate,
+                                 "min_rps": args.min_rps}.items() if v is not None}
+        rep = load_test(args.url, method=args.method.upper(), body=body, headers=hdrs, duration=args.duration, concurrency=args.concurrency,
+                        rate=args.rate, timeout=args.timeout, slo=slo)
+        print(rep.summary())
+        if args.out:
+            rep.save(args.out)
+        return 0 if rep.passed else 1
     if args.cmd == "hub":
         if args.hub_cmd == "create-admin":
             from ..hub.app import bootstrap_admin
             print(bootstrap_admin(name=args.name, email=args.email))
+            return 0
+        if args.hub_cmd == "worker":
+            from ..hub.client import HubClient
+            from ..hub.worker import Worker
+            w = Worker(HubClient(args.url), args.workspace, args.cluster, name=args.name, backend=args.backend,
+                       allow_commands=args.allow_commands, poll=args.poll, image=args.image, namespace=args.namespace,
+                       token_secret=args.token_secret)
+            print(f"[mlpilot worker] {w.name} serving cluster {args.cluster} in {args.workspace} ({args.backend})", flush=True)
+            if args.once:
+                print(f"[mlpilot worker] {w.once() or 'nothing queued'}")
+            else:
+                try:
+                    w.run_forever()
+                except KeyboardInterrupt:
+                    w.stop()
+            return 0
+        if args.hub_cmd == "run-job":
+            from ..hub.worker import run_one
+            status = run_one(args.job_id, allow_commands=args.allow_commands)
+            print(status)
+            return 0 if status == "completed" else 1
+        if args.hub_cmd == "demo":
+            from ..hub.demo import seed_demo
+            out = seed_demo(workspace=args.workspace, rows=args.rows, train_budget=args.train_budget)
+            print()
+            print(f"Demo workspace '{out['workspace']}' is ready. Start the Hub with `mlpilot hub serve` and sign in "
+                  "with this API token (shown once):")
+            print(out["token"])
             return 0
         import uvicorn
         uvicorn.run("mlpilot.hub.app:app", host=args.host, port=args.port, workers=args.workers,
@@ -165,7 +252,7 @@ def main(argv=None):
 # ── model CI/CD commands (see mlpilot.cicd) ───────────────────────
 _PIPELINE = ("train", "gate", "register", "promote", "release", "latest", "deploy-sagemaker", "cicd")
 _ENGINE = ("plan", "run", "approve", "status", "scan-model", "sbom", "backup", "restore", "dr-drill", "engines",
-           "install", "domains", "domain-report", "define")
+           "install", "domains", "domain-report", "define", "allocate")
 
 
 def _engine_parsers(sub):
@@ -227,6 +314,19 @@ def _engine_parsers(sub):
     dfn = sub.add_parser("define", help="look up a term in the domain glossaries, e.g. mlpilot define RevPAR")
     dfn.add_argument("term")
     dfn.add_argument("--domain")
+    al = sub.add_parser("allocate", help="spend a compute budget where it pays: one computation at a time, until nothing is worth its cost")
+    al.add_argument("data", help="CSV / Parquet / any source mlpilot.read understands")
+    al.add_argument("--target", required=True)
+    al.add_argument("--budget", type=float, help="the most to spend, USD")
+    al.add_argument("--time-limit", type=float, help="the most compute time, minutes")
+    al.add_argument("--worth", type=float, help="what +0.01 of the metric is worth, USD (default: the budget is worth +0.02)")
+    al.add_argument("--price", type=float, help="the machine's price, USD per hour (default: list price for its CPUs)")
+    al.add_argument("--metric", default="auto", choices=["auto", "auc", "accuracy", "f1", "r2", "rmse", "mae"])
+    al.add_argument("--families", help="comma-separated: linear, hist_gradient_boosting, random_forest, extra_trees, lightgbm, xgboost")
+    al.add_argument("--ledger", help="decision ledger (JSON lines; default AC_COMPUTE_LEDGER or ~/.mlpilot/compute-ledger.jsonl)")
+    al.add_argument("--no-ledger", action="store_true", help="don't read or write a ledger")
+    al.add_argument("--save", help="save the chosen model to this directory (mlpilot.load_model reads it)")
+    al.add_argument("--json", action="store_true", help="print the result as JSON")
 
 
 def _load_goal(args):
@@ -311,6 +411,28 @@ def _run_engine(args) -> int:
         if args.out:
             Path(args.out).write_text(report.to_markdown(), encoding="utf-8")
             print(f"report written to {args.out}")
+        return 0
+    if args.cmd == "allocate":
+        import os
+
+        from ..mci import ComputeLedger, Utility, allocate
+        if args.budget is None and args.time_limit is None:
+            raise SystemExit("give --budget or --time-limit: the allocator spends against a limit")
+        from .. import read as mlread
+        df = mlread(args.data)
+        ledger = None if args.no_ledger else ComputeLedger(
+            args.ledger or os.environ.get("AC_COMPUTE_LEDGER") or Path.home() / ".mlpilot" / "compute-ledger.jsonl")
+        res = allocate(df, args.target, metric=args.metric, budget_usd=args.budget,
+                       time_limit_s=args.time_limit * 60 if args.time_limit is not None else None,
+                       utility=Utility(usd_per_point=args.worth * 100 if args.worth is not None else None, usd_per_hour=args.price),
+                       families=[f.strip() for f in args.families.split(",") if f.strip()] if args.families else None,
+                       ledger=ledger, log=None if args.json else (lambda m: print(m, file=sys.stderr)))
+        print(json.dumps(res.to_dict(), default=str, indent=2) if args.json else res.summary())
+        if args.save:
+            if res.exportable:
+                print(f"not saved: {res.exportable}", file=sys.stderr)
+                return 1
+            print(f"model saved to {res.save(args.save)}", file=sys.stderr)
         return 0
     if args.cmd == "install":
         import subprocess

@@ -71,7 +71,10 @@ register_function_namespace(_cleaning, exclude={
 
 def __getattr__(name):
     # mlpilot.text, mlpilot.vision and mlpilot.audio load on first use, so `import mlpilot` stays fast
-    if name in ("text", "vision", "audio", "bigdata"):
+    if name in ("text", "vision", "audio", "bigdata", "zerogpu"):
         import importlib
         return importlib.import_module(f".{name}", __name__)
+    if name in ("MLPilot", "Engine"):          # the Adaptive Compute Engine: MLPilot.Engine(...) / mlpilot.Engine(...)
+        from . import zerogpu
+        return getattr(zerogpu, name)
     raise AttributeError(f"module 'mlpilot' has no attribute {name!r}")

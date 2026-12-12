@@ -130,6 +130,8 @@ class ModelVersion(Base):
     signed: Mapped[bool] = mapped_column(Boolean, default=False)
     artifact_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     risk: Mapped[str | None] = mapped_column(String(10), nullable=True)      # low | medium | high (governance)
+    # algorithm, input_features, feature_importance, roc_curve, confusion_matrix, train_seconds, resources ...
+    details: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=dict)
     created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -216,6 +218,11 @@ class Dataset(Base):
     fingerprint: Mapped[str] = mapped_column(String(64))
     artifact_uri: Mapped[str] = mapped_column(String(500))
     size_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    zone: Mapped[str | None] = mapped_column(String(10), nullable=True)       # bronze | silver | gold (data lake)
+    format: Mapped[str | None] = mapped_column(String(20), nullable=True)     # parquet | delta | iceberg | csv | json ...
+    external: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)   # registered in place (lake)
+    status: Mapped[str | None] = mapped_column(String(20), nullable=True, default="active")
+    environment: Mapped[str | None] = mapped_column(String(20), nullable=True)   # production | staging | dev
     created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -270,9 +277,390 @@ class Deployment(Base):
     status: Mapped[str] = mapped_column(String(20), default="active")    # active|canary|shadow|standby|retired|rolled_back
     replaces_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    name: Mapped[str | None] = mapped_column(String(100), nullable=True)      # e.g. customer-churn-v1
+    # serving_type, platform, instances, min/max_instances, cpu, memory_gb, gpu, region, scaling ...
+    config: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=dict)
     created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# -- Console (2.5): compute, data lake, incidents, drift, batch jobs, A/B tests, serving telemetry --------
+class ComputeCluster(Base):
+    """A compute pool jobs run on (local machine, Dask / Ray / Spark cluster, or a Kubernetes node pool)."""
+    __tablename__ = "compute_clusters"
+    __table_args__ = (UniqueConstraint("workspace_id", "name"),)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    kind: Mapped[str] = mapped_column(String(20))                   # training | batch | automl | inference | dev
+    backend: Mapped[str] = mapped_column(String(20), default="local")   # local | dask | ray | spark | kubernetes
+    instance_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    nodes: Mapped[int] = mapped_column(Integer, default=1)
+    vcpus: Mapped[int] = mapped_column(Integer, default=0)
+    gpus: Mapped[int] = mapped_column(Integer, default=0)
+    memory_gb: Mapped[float] = mapped_column(Float, default=0.0)
+    hourly_cost: Mapped[float] = mapped_column(Float, default=0.0)  # USD per hour for the whole cluster
+    status: Mapped[str] = mapped_column(String(20), default="running")   # running | stopped | provisioning | error
+    autoscaling: Mapped[dict] = mapped_column(JSON, default=dict)   # {"enabled", "min_nodes", "max_nodes", "scale_up_cpu", "scale_down_cpu"}
+    address: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    # description, environment (image / python), region, labels
+    config: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=dict)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ComputeJob(Base):
+    """Any job on compute: training, batch inference, ETL, AutoML. Batch jobs submitted through the
+    console really run (scoring a registered model over a dataset) and report progress here."""
+    __tablename__ = "compute_jobs"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    cluster_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    name: Mapped[str] = mapped_column(String(150))
+    description: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    kind: Mapped[str] = mapped_column(String(20))                   # training | batch | etl | automl
+    status: Mapped[str] = mapped_column(String(20), default="queued")   # queued|running|paused|completed|failed|cancelled
+    progress: Mapped[float] = mapped_column(Float, default=0.0)     # 0..1
+    model_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    model_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    input_uri: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    output_uri: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    records_total: Mapped[int] = mapped_column(Integer, default=0)
+    records_done: Mapped[int] = mapped_column(Integer, default=0)
+    config: Mapped[dict] = mapped_column(JSON, default=dict)        # batch_size, workers, retries, output_format, instance
+    schedule: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    schedule_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)   # the JobSchedule that fired it
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    core_hours: Mapped[float] = mapped_column(Float, default=0.0)
+    gpu_hours: Mapped[float] = mapped_column(Float, default=0.0)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    started_at: Mapped[_dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[_dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    user: Mapped[User] = relationship()
+
+
+class MetricPoint(Base):
+    """Time series pushed by clusters, model servers and pipelines (``entity`` e.g. ``cluster:<id>``,
+    ``deployment:<id>``, ``lake``; ``name`` e.g. ``cpu_pct``, ``requests``, ``latency_p95_ms``)."""
+    __tablename__ = "metric_points"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[str] = mapped_column(String(32), index=True)
+    entity: Mapped[str] = mapped_column(String(120), index=True)
+    name: Mapped[str] = mapped_column(String(60), index=True)
+    ts: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    value: Mapped[float] = mapped_column(Float)
+
+
+class RequestLog(Base):
+    """Individual inference requests a model server reports (status, latency, prediction, confidence)."""
+    __tablename__ = "request_log"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    deployment_id: Mapped[str] = mapped_column(String(32), index=True)
+    ts: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    status: Mapped[int] = mapped_column(Integer, default=200)
+    latency_ms: Mapped[float] = mapped_column(Float, default=0.0)
+    prediction: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
+class Connector(Base):
+    """A data source the lake ingests from. ``config`` holds non-secret settings; credentials are
+    secret references (``vault://``, ``aws-sm://``, ``env://``), never values."""
+    __tablename__ = "connectors"
+    __table_args__ = (UniqueConstraint("workspace_id", "name"),)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    kind: Mapped[str] = mapped_column(String(30))
+    config: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(20), default="connected")   # connected | error | disabled
+    last_checked_at: Mapped[_dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Alert(Base):
+    __tablename__ = "alerts"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[str] = mapped_column(String(32), index=True)
+    severity: Mapped[str] = mapped_column(String(10))               # critical | high | medium | low
+    category: Mapped[str] = mapped_column(String(30))               # model | data_drift | data_quality | infrastructure | pipeline | other
+    title: Mapped[str] = mapped_column(String(300))
+    entity: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    details: Mapped[dict] = mapped_column(JSON, default=dict)
+    incident_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    acknowledged: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class Incident(Base):
+    __tablename__ = "incidents"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)   # shown as INC-<id>
+    workspace_id: Mapped[str] = mapped_column(String(32), index=True)
+    title: Mapped[str] = mapped_column(String(300))
+    category: Mapped[str] = mapped_column(String(30))
+    severity: Mapped[str] = mapped_column(String(10))
+    status: Mapped[str] = mapped_column(String(20), default="open")  # open | in_progress | resolved
+    model_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    environment: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    impact: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    assignee_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    sla_due_at: Mapped[_dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    root_cause: Mapped[dict] = mapped_column(JSON, default=dict)    # {"summary", "confidence", "evidence"}
+    timeline: Mapped[list] = mapped_column(JSON, default=list)      # [{"at", "event", "by"}]
+    created_by: Mapped[str] = mapped_column(String(32))
+    created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    acknowledged_at: Mapped[_dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolved_at: Mapped[_dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class DriftReportRow(Base):
+    """A drift comparison computed by :func:`mlpilot.monitoring.drift_report` (reference vs current)."""
+    __tablename__ = "drift_reports"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(String(32), index=True)
+    entity_kind: Mapped[str] = mapped_column(String(10))            # dataset | model
+    entity_name: Mapped[str] = mapped_column(String(100), index=True)
+    drift_type: Mapped[str] = mapped_column(String(20))             # data | feature | prediction
+    reference_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    current_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    psi: Mapped[float] = mapped_column(Float, default=0.0)          # the largest feature PSI
+    level: Mapped[str] = mapped_column(String(10))                  # none | moderate | high
+    features: Mapped[list] = mapped_column(JSON, default=list)      # per feature: psi, level, histograms
+    segments: Mapped[list] = mapped_column(JSON, default=list)
+    rows_reference: Mapped[int] = mapped_column(Integer, default=0)
+    rows_current: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class AbTest(Base):
+    __tablename__ = "ab_tests"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(String(32), index=True)
+    name: Mapped[str] = mapped_column(String(150))
+    use_case: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    model_name: Mapped[str] = mapped_column(String(100))
+    objective: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    primary_metric: Mapped[str] = mapped_column(String(40), default="auc")
+    secondary_metrics: Mapped[list] = mapped_column(JSON, default=list)
+    hypothesis: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    audience: Mapped[str] = mapped_column(String(100), default="All users")
+    variants: Mapped[list] = mapped_column(JSON, default=list)      # [{"key": "A", "version": 1, "traffic_pct": 50}]
+    status: Mapped[str] = mapped_column(String(20), default="running")   # draft | running | paused | completed | stopped
+    duration_days: Mapped[int] = mapped_column(Integer, default=7)
+    winner: Mapped[str | None] = mapped_column(String(5), nullable=True)
+    created_by: Mapped[str] = mapped_column(String(32))
+    started_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    ended_at: Mapped[_dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AbObservation(Base):
+    """One reporting window of an A/B test variant: request count and the metric values measured on it."""
+    __tablename__ = "ab_observations"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    test_id: Mapped[str] = mapped_column(String(32), index=True)
+    variant: Mapped[str] = mapped_column(String(5))
+    ts: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    requests: Mapped[int] = mapped_column(Integer, default=0)
+    segment: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    metrics: Mapped[dict] = mapped_column(JSON, default=dict)       # {"auc": .., "accuracy": .., "latency_p95_ms": ..}
+
+
+class JobSchedule(Base):
+    """A recurring (cron) or one-time job. Schedules with a batch configuration really run in the Hub
+    (``config.batch``); others dispatch a queued ComputeJob for the cluster's worker to pick up."""
+    __tablename__ = "job_schedules"
+    __table_args__ = (UniqueConstraint("workspace_id", "name"),)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    kind: Mapped[str] = mapped_column(String(20))                   # etl | training | inference | batch
+    cron: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    run_at: Mapped[_dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)   # one-time
+    target: Mapped[str] = mapped_column(String(150))                # job / template the schedule runs
+    cluster_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="active")   # active | paused | disabled | draft | done
+    timeout_minutes: Mapped[int] = mapped_column(Integer, default=120)
+    retries: Mapped[int] = mapped_column(Integer, default=3)
+    retry_backoff_minutes: Mapped[int] = mapped_column(Integer, default=10)
+    depends_on: Mapped[list] = mapped_column(JSON, default=list)    # schedule names that must succeed first
+    config: Mapped[dict] = mapped_column(JSON, default=dict)        # {"batch": {...BatchJobIn}} for jobs the Hub runs
+    last_fired_at: Mapped[_dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ContainerImage(Base):
+    """A container image jobs and deployments run in. Registries push builds, pulls and scan results
+    to the Hub (``/api/images/...``); a scan can also run in the Hub with Trivy when it is installed."""
+    __tablename__ = "container_images"
+    __table_args__ = (UniqueConstraint("workspace_id", "name", "tag"),)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    name: Mapped[str] = mapped_column(String(150))
+    tag: Mapped[str] = mapped_column(String(80))
+    kind: Mapped[str] = mapped_column(String(20))                   # training | inference | automl | etl | base | custom
+    registry_url: Mapped[str] = mapped_column(String(200))          # e.g. registry.example.com/team
+    description: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    base_image: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    size_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    digest: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    architectures: Mapped[list] = mapped_column(JSON, default=list)
+    frameworks: Mapped[list] = mapped_column(JSON, default=list)
+    environment_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    signed: Mapped[bool] = mapped_column(Boolean, default=False)
+    # {"status": "passed|failed|pending|not_scanned", "critical", "high", "medium", "low", "scanner", "at", "findings": [...]}
+    scan: Mapped[dict] = mapped_column(JSON, default=dict)
+    dockerfile: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PythonEnv(Base):
+    """A pinned Python environment (packages and versions) jobs and images are built from."""
+    __tablename__ = "python_envs"
+    __table_args__ = (UniqueConstraint("workspace_id", "name"),)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    kind: Mapped[str] = mapped_column(String(30))                   # ml_ds | genai | computer_vision | nlp | time_series | rag_llm | inference | etl
+    python: Mapped[str] = mapped_column(String(10))
+    packages: Mapped[list] = mapped_column(JSON, default=list)      # [{"name", "version"}]
+    description: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    lock_sha256: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Notebook(Base):
+    """A notebook in the Data Science Workspace, stored as nbformat 4 JSON (exports as .ipynb)."""
+    __tablename__ = "notebooks"
+    __table_args__ = (UniqueConstraint("workspace_id", "name"),)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    project_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    name: Mapped[str] = mapped_column(String(150))
+    experiment: Mapped[str | None] = mapped_column(String(100), nullable=True)   # runs logged from it go here
+    content: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    updated_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class BusinessCase(Base):
+    """What a model's decisions are worth: value of a true positive, cost of a false positive / negative,
+    volume. Turns model metrics into money per day and retraining into a break-even decision."""
+    __tablename__ = "business_cases"
+    __table_args__ = (UniqueConstraint("workspace_id", "model_name"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[str] = mapped_column(String(32), index=True)
+    model_name: Mapped[str] = mapped_column(String(100))
+    config: Mapped[dict] = mapped_column(JSON, default=dict)
+    updated_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    updated_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class RunMetric(Base):
+    """One point of a run's metric history (loss per epoch, AUC per step ...)."""
+    __tablename__ = "run_metrics"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[str] = mapped_column(String(32), index=True)
+    key: Mapped[str] = mapped_column(String(100))
+    step: Mapped[int] = mapped_column(Integer, default=0)
+    value: Mapped[float] = mapped_column(Float)
+    ts: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class RunArtifact(Base):
+    """A file stored with a run (checkpoints, plots, model cards, configs)."""
+    __tablename__ = "run_artifacts"
+    __table_args__ = (UniqueConstraint("run_id", "name"),)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    run_id: Mapped[str] = mapped_column(String(32), index=True)
+    name: Mapped[str] = mapped_column(String(300))
+    uri: Mapped[str] = mapped_column(String(500))
+    size_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    sha256: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class BIModel(Base):
+    """AutoBI's semantic layer for one dataset: corrections to inferred column roles, the currency, the KPI
+    definitions everyone shares, and row filters applied to every query (set by admins)."""
+    __tablename__ = "bi_models"
+    __table_args__ = (UniqueConstraint("workspace_id", "dataset_name"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[str] = mapped_column(String(32), index=True)
+    dataset_name: Mapped[str] = mapped_column(String(150))         # applies to every version of the dataset
+    settings: Mapped[dict] = mapped_column(JSON, default=dict)      # currency, target, overrides, kpis, row_filters
+    updated_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    updated_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class BIDashboard(Base):
+    """An AutoBI dashboard: its spec (KPI cards, chart tiles, filters, alert rules), sharing, and saved versions."""
+    __tablename__ = "bi_dashboards"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    dataset_id: Mapped[str] = mapped_column(String(32))
+    name: Mapped[str] = mapped_column(String(150))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    folder: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    tags: Mapped[list] = mapped_column(JSON, default=list)
+    spec: Mapped[dict] = mapped_column(JSON, default=dict)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    history: Mapped[list] = mapped_column(JSON, default=list)       # earlier versions: {version, spec, by, at, note}
+    owner_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    access: Mapped[str] = mapped_column(String(20), default="workspace")   # workspace | private
+    shared_with: Mapped[list] = mapped_column(JSON, default=list)   # user ids that can see a private dashboard
+    starred_by: Mapped[list] = mapped_column(JSON, default=list)    # user ids
+    auto_refresh_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_refreshed_at: Mapped[_dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)     # the KPI cards at the last refresh
+    created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class BIFolder(Base):
+    __tablename__ = "bi_folders"
+    __table_args__ = (UniqueConstraint("workspace_id", "name"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[str] = mapped_column(String(32), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    created_by: Mapped[str] = mapped_column(String(32))
+    created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class BIReport(Base):
+    """An AutoBI report: generated from a template, a prompt or a dashboard; optionally on a schedule."""
+    __tablename__ = "bi_reports"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    dataset_id: Mapped[str] = mapped_column(String(32))
+    dashboard_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    name: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(30), default="executive")
+    source: Mapped[str] = mapped_column(String(20), default="template")   # ai | template | dashboard
+    template: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    filters: Mapped[dict] = mapped_column(JSON, default=dict)
+    cron: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    recipients: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(20), default="ready")      # ready | running | failed
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    content: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    runs: Mapped[int] = mapped_column(Integer, default=0)
+    last_run_at: Mapped[_dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 def make_engine(url: str):
@@ -290,7 +678,12 @@ def make_engine(url: str):
 _ADDED_COLUMNS = {   # columns added after 2.2: created in place on existing databases
     "workspaces": {"org_id": "VARCHAR(32)"},
     "users": {"org_id": "VARCHAR(32)"},
-    "model_versions": {"artifact_bytes": "INTEGER", "risk": "VARCHAR(10)"},
+    "model_versions": {"artifact_bytes": "INTEGER", "risk": "VARCHAR(10)", "details": "JSON"},
+    "datasets": {"zone": "VARCHAR(10)", "format": "VARCHAR(20)", "external": "BOOLEAN", "status": "VARCHAR(20)",
+                 "environment": "VARCHAR(20)"},
+    "deployments": {"name": "VARCHAR(100)", "config": "JSON"},
+    "compute_clusters": {"config": "JSON"},
+    "compute_jobs": {"schedule_id": "VARCHAR(32)"},
 }
 
 

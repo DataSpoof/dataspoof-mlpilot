@@ -252,14 +252,17 @@ Load data from different formats using polars.
 ### `preprocess_text()`
 
 ```python
-def preprocess_text(text, remove_stopwords=True)
+def preprocess_text(text, remove_stopwords=True, language='en')
 ```
 
 Clean a single text value.
 
-The heavy work (lowercasing, contraction expansion, URL/mention/special-char/
-emoji stripping, tokenization and stopword removal) runs in the Rust backend.
-WordNet lemmatization stays in Python so its output matches the original.
+English (default): lowercasing, contraction expansion, URL/mention/special-char/emoji stripping,
+tokenization and stopword removal in the Rust backend, then WordNet lemmatization.
+
+Any other language (`language="hi"`, `"ar"`, `"zh"` ... or `"auto"` to detect it): Unicode
+normalization, URL/mention/emoji removal, language-aware tokenization (Hindi vowel signs kept,
+Chinese/Japanese segmented) and that language's stopwords - see `mlpilot.text`.
 
 ### `detect_column_types_and_process_text()`
 
@@ -883,31 +886,42 @@ Convert numeric currency columns to `base` using `rates` (col -> multiplier).
 def detect_language(df: pl.DataFrame, column: str, out_col: str=None) -> pl.DataFrame
 ```
 
-Add a detected-language column (ISO code) using `langdetect` (optional).
+Add a detected-language column (ISO 639-1 code) for any language.
+
+Uses `mlpilot.text.detect_language`: exact script rules (Hindi, Arabic, Chinese, Japanese,
+Korean, Thai, Bengali, Tamil, Urdu, Persian, Hinglish ...) plus `langdetect` when installed.
 
 ### `filter_by_language()`
 
 ```python
-def filter_by_language(df: pl.DataFrame, column: str, keep: str='en') -> pl.DataFrame
+def filter_by_language(df: pl.DataFrame, column: str, keep='en') -> pl.DataFrame
 ```
 
-Keep only rows whose `column` text is detected as language `keep`.
+Keep only rows whose `column` text is in language `keep` (a code or a list of codes).
 
 ### `correct_spelling_text()`
 
 ```python
-def correct_spelling_text(df: pl.DataFrame, columns) -> pl.DataFrame
+def correct_spelling_text(df: pl.DataFrame, columns, language: str='en') -> pl.DataFrame
 ```
 
 Correct spelling in free-text columns using `pyspellchecker` (optional).
 
+`language`: `en`, `es`, `fr`, `pt`, `de`, `it`, `ru`, `ar`, `eu`, `lv`, `nl`, `fa`,
+or `"auto"` (per text). Texts in other languages, and words in another script, are left untouched,
+so a Hindi or Chinese review is never "corrected" into English.
+
 ### `redact_profanity()`
 
 ```python
-def redact_profanity(df: pl.DataFrame, columns, replacement: str='****') -> pl.DataFrame
+def redact_profanity(df: pl.DataFrame, columns, replacement: str='****', words=None, multilingual: bool=True) -> pl.DataFrame
 ```
 
-Redact profanity in text columns using `better_profanity` (optional).
+Redact profanity in text columns.
+
+English uses `better_profanity` when installed. `multilingual=True` also masks words from the
+built-in seed lexicon for Spanish, French, German, Portuguese, Russian, Hindi, Hinglish, Arabic and
+Chinese (`mlpilot.text.quality`); `words` adds your own list (any language).
 
 ### `near_duplicate_text()`
 
@@ -917,4 +931,5 @@ def near_duplicate_text(df: pl.DataFrame, column: str, threshold: int=90, drop: 
 
 Flag (or drop) rows whose `column` text is a near-duplicate of an earlier row.
 
-Adds a boolean `<column>_near_dup` flag. O(n²) — use on moderate sizes.
+Adds a boolean `<column>_near_dup` flag. O(n²) — use on moderate sizes; for large or
+non-English data use `text_dedupe` / `mlpilot.text.near_duplicate_groups` (MinHash, any language).

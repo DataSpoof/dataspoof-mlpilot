@@ -23,6 +23,7 @@ mlpilot/
 | Concern | Location | Why |
 |---|---|---|
 | Text cleaning, symbol stripping, IQR outliers, skewness, correlation / multicollinearity, negatives, JSON detection | **Rust** (`_rustcore`) | CPU-bound, parallelised with `rayon`, GIL released |
+| Streaming sketches for ZeroGPU: HyperLogLog, KLL quantiles, Bloom-filter dedupe, signed feature hashing, stable string hashing (`src/sketch.rs`) | **Rust** (`_rustcore`) | called once per batch on millions of values, GIL released; `mlpilot.zerogpu.sketches` has NumPy fallbacks with byte-identical output |
 | WordNet lemmatization | Python | preserves exact NLTK output |
 | CSV/Parquet I/O, KNN imputation, class balancing | Python (Polars / scikit-learn) | mature, no benefit to reimplementing |
 | Plotly dashboard, Presidio PII masking, Claude spell-correction | Python | ecosystem-only |

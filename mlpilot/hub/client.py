@@ -6,6 +6,16 @@
 >>> v = hub.register("churn", "churn-model", model, run_id=run["id"], metrics={"test_roc_auc": 0.91})
 >>> hub.promote("churn", "churn-model", v["version"], "production", reason="beats v3")  # -> pending approval
 >>> model = hub.load_model("churn", "churn-model", stage="production")
+
+Inside a Hub notebook, ``HubClient()`` needs no arguments (the kernel is signed in as you), and
+
+>>> df = hub.dataset("churn", "transactions")            # newest version as a Polars frame
+>>> hub.sql("churn", "select segment, avg(amount) from transactions group by 1")
+>>> with hub.run("churn", experiment="weekly", name="xgb", params={"depth": 6}) as run:
+...     run.log(metrics={"auc": 0.91}, step=1)            # metric history per step
+...     run.artifact("model-card.md", text)               # stored with the run
+
+Runs record the notebook they came from and, when the code is in a git repository, its commit.
 """
 
 from __future__ import annotations
@@ -13,6 +23,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import sys
 import tempfile
 import urllib.error
 import urllib.parse
@@ -64,13 +75,117 @@ class HubClient:
     def start_run(self, workspace: str, *, experiment: str, name: str, params: dict | None = None,
                   tags: dict | None = None) -> dict:
         return self._request("POST", f"/api/workspaces/{workspace}/runs",
-                             body={"experiment": experiment, "name": name, "params": params or {}, "tags": tags or {}})
+                             body={"experiment": experiment, "name": name, "params": params or {},
+                                   "tags": {**_context_tags(), **(tags or {})}})
 
-    def log(self, run, *, params=None, metrics=None, tags=None, datasets=None, status=None) -> dict:
+    def log(self, run, *, params=None, metrics=None, tags=None, datasets=None, status=None, step: int | None = None) -> dict:
+        """Update a run. With ``step``, the metrics are also appended to the run's metric history."""
         run_id = run["id"] if isinstance(run, dict) else run
         body = {k: v for k, v in {"params": params, "metrics": metrics, "tags": tags, "datasets": datasets,
                                   "status": status}.items() if v is not None}
-        return self._request("PATCH", f"/api/runs/{run_id}", body=body)
+        out = self._request("PATCH", f"/api/runs/{run_id}", body=body)
+        if metrics and step is not None:
+            self._request("POST", f"/api/runs/{run_id}/metrics", body={"step": step, "metrics": metrics})
+        return out
+
+    def log_artifact(self, run, name: str, content) -> dict:
+        """Store a file with a run (bytes, text, or a path)."""
+        run_id = run["id"] if isinstance(run, dict) else run
+        if isinstance(content, Path) or (isinstance(content, str) and len(content) < 1024 and Path(content).is_file()):
+            content = Path(content).read_bytes()
+        if isinstance(content, str):
+            content = content.encode()
+        q = urllib.parse.quote(name)
+        return self._request("POST", f"/api/runs/{run_id}/artifacts?name={q}", data=bytes(content),
+                             content_type="application/octet-stream")
+
+    def artifacts(self, run) -> list:
+        run_id = run["id"] if isinstance(run, dict) else run
+        return self._request("GET", f"/api/runs/{run_id}/artifacts")
+
+    def download_artifact(self, run, name: str) -> bytes | None:
+        """The bytes of a run's artifact by name (None when the run has none by that name)."""
+        run_id = run["id"] if isinstance(run, dict) else run
+        a = next((x for x in self.artifacts(run_id) if x["name"] == name), None)
+        return self._request("GET", f"/api/runs/{run_id}/artifacts/{a['id']}", raw=True) if a else None
+
+    def run(self, workspace: str, *, experiment: str | None = None, name: str = "run", params: dict | None = None,
+            tags: dict | None = None):
+        """A run as a context manager: finished on success, ``failed`` when the block raises."""
+        return _RunContext(self, workspace, experiment or os.environ.get("MLPILOT_EXPERIMENT") or "default", name, params, tags)
+
+    # data
+    def datasets(self, workspace: str) -> list:
+        return self._request("GET", f"/api/workspaces/{workspace}/datasets")
+
+    def dataset(self, workspace: str, name: str, *, version: int | None = None):
+        """A dataset version as a Polars DataFrame (the newest one unless ``version`` is given)."""
+        import polars as pl
+        rows = [d for d in self.datasets(workspace) if d["name"] == name]
+        if not rows:
+            raise HubError(404, f"No dataset named {name!r} in {workspace}")
+        pick = next((d for d in rows if d["version"] == version), None) if version else max(rows, key=lambda d: d["version"])
+        if pick is None:
+            raise HubError(404, f"{name} has no version {version}")
+        blob = self._request("GET", f"/api/datasets/{pick['id']}/download", raw=True)
+        return pl.read_parquet(io.BytesIO(blob))
+
+    def dataset_by_id(self, dataset_id: str):
+        import polars as pl
+        return pl.read_parquet(io.BytesIO(self._request("GET", f"/api/datasets/{dataset_id}/download", raw=True)))
+
+    def upload_dataset(self, workspace: str, name: str, df) -> dict:
+        """Store a Polars / pandas frame as a new version of dataset ``name``."""
+        import polars as pl
+        if not isinstance(df, pl.DataFrame):
+            df = pl.from_pandas(df)
+        buf = io.BytesIO()
+        df.write_parquet(buf)
+        boundary = uuid.uuid4().hex
+        body = io.BytesIO()
+        body.write(f"--{boundary}\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\n{name}\r\n".encode())
+        body.write(f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}.parquet\"\r\n"
+                   "Content-Type: application/octet-stream\r\n\r\n".encode())
+        body.write(buf.getvalue())
+        body.write(f"\r\n--{boundary}--\r\n".encode())
+        return self._request("POST", f"/api/workspaces/{workspace}/datasets", data=body.getvalue(),
+                             content_type=f"multipart/form-data; boundary={boundary}")
+
+    # compute (used by workers)
+    def submit_training(self, workspace: str, *, name: str, dataset_id: str, target: str, spec: dict | None = None,
+                        cluster_id: str | None = None, experiment: str = "training", register_as: str | None = None) -> dict:
+        return self._request("POST", f"/api/workspaces/{workspace}/training-jobs", body={
+            "name": name, "dataset_id": dataset_id, "target": target, "spec": spec or {}, "cluster_id": cluster_id,
+            "experiment": experiment, "register_as": register_as})
+
+    def claim(self, cluster_id: str, worker: str, kinds=None):
+        body = {"worker": worker, **({"kinds": list(kinds)} if kinds else {})}
+        return self._request("POST", f"/api/compute/clusters/{cluster_id}/claim", body=body)
+
+    def job_progress(self, job_id: str, **fields) -> dict:
+        return self._request("POST", f"/api/compute/jobs/{job_id}/progress", body={k: v for k, v in fields.items() if v is not None})
+
+    def job_finish(self, job_id: str, status: str, **fields) -> dict:
+        return self._request("POST", f"/api/compute/jobs/{job_id}/finish", body={"status": status, **{k: v for k, v in fields.items() if v is not None}})
+
+    def job(self, job_id: str) -> dict:
+        return self._request("GET", f"/api/compute/jobs/{job_id}")
+
+    def heartbeat(self, cluster_id: str, worker: str, *, devices=None, version=None, backend="process") -> dict:
+        return self._request("POST", f"/api/compute/clusters/{cluster_id}/heartbeat",
+                             body={"worker": worker, "devices": devices or [], "version": version, "backend": backend})
+
+    def cluster_metrics(self, cluster_id: str, points: list) -> dict:
+        return self._request("POST", f"/api/compute/clusters/{cluster_id}/metrics", body={"points": points})
+
+    def clusters(self, workspace: str) -> list:
+        return self._request("GET", f"/api/workspaces/{workspace}/console/clusters")["clusters"]
+
+    def sql(self, workspace: str, query: str, *, limit: int = 10_000):
+        """Run SQL over the workspace's datasets (each is a table named after the dataset)."""
+        import polars as pl
+        r = self._request("POST", f"/api/workspaces/{workspace}/sql", body={"query": query, "limit": limit})
+        return pl.DataFrame(r["rows"], schema=[c["name"] for c in r["columns"]], orient="row")
 
     def end_run(self, run, status: str = "finished") -> dict:
         return self.log(run, status=status)
@@ -140,3 +255,72 @@ class HubClient:
             "metric_value": (report.performance or {}).get("current"),
             "alerts": [{"severity": a.severity, "kind": a.kind, "message": a.message} for a in report.alerts],
             "retrain_recommended": report.retrain_recommended})
+
+
+def _context_tags() -> dict:
+    """Where a run comes from: the notebook (inside a Hub kernel) and the git commit, when there is one."""
+    tags = {}
+    if os.environ.get("MLPILOT_NOTEBOOK_ID"):
+        tags.update({"notebook_id": os.environ["MLPILOT_NOTEBOOK_ID"], "notebook": os.environ.get("MLPILOT_NOTEBOOK", "")})
+    try:
+        import subprocess
+        def git(*a):
+            return subprocess.run(["git", *a], capture_output=True, text=True, timeout=5, check=False).stdout.strip()
+        commit = git("rev-parse", "HEAD")
+        if commit:
+            tags["git_commit"] = commit
+            tags["git_dirty"] = "true" if git("status", "--porcelain", "--untracked-files=no") else "false"
+            remote = git("config", "--get", "remote.origin.url")
+            if remote and "@" not in remote:              # never record credentials embedded in a remote URL
+                tags["git_remote"] = remote
+    except Exception:  # noqa: BLE001 - no git, or not a repository
+        pass
+    tags.update(_env_tags())
+    return tags
+
+
+_ENV_PACKAGES = ("dataspoof-mlpilot", "numpy", "polars", "pandas", "scikit-learn", "lightgbm", "xgboost", "catboost", "torch", "keras",
+                 "transformers", "duckdb", "pyarrow")
+
+
+def _env_tags() -> dict:
+    """The environment a run ran in: Python, the OS and the installed versions of the packages that change
+    results, as ``env.*`` tags (compare shows which differ between two runs)."""
+    import platform
+    from importlib.metadata import PackageNotFoundError, version
+    out = {"env.python": platform.python_version(), "env.platform": f"{platform.system()}-{platform.machine()}"}
+    for pkg in _ENV_PACKAGES:
+        try:
+            out[f"env.{pkg}"] = version(pkg)
+        except PackageNotFoundError:
+            pass
+    torch = sys.modules.get("torch")             # only when the run already imported it (importing torch is slow)
+    cuda = getattr(getattr(torch, "version", None), "cuda", None)
+    if cuda:
+        out["env.cuda"] = str(cuda)
+    return out
+
+
+class _RunContext:
+    def __init__(self, hub: HubClient, workspace: str, experiment: str, name: str, params, tags):
+        self.hub, self.workspace, self.experiment, self.name = hub, workspace, experiment, name
+        self.params, self.tags = params, tags
+        self.info: dict = {}
+
+    @property
+    def id(self) -> str:
+        return self.info["id"]
+
+    def __enter__(self):
+        self.info = self.hub.start_run(self.workspace, experiment=self.experiment, name=self.name, params=self.params, tags=self.tags)
+        return self
+
+    def log(self, *, params=None, metrics=None, tags=None, step: int | None = None):
+        return self.hub.log(self.info, params=params, metrics=metrics, tags=tags, step=step)
+
+    def artifact(self, name: str, content):
+        return self.hub.log_artifact(self.info, name, content)
+
+    def __exit__(self, exc_type, exc, tb):
+        self.hub.end_run(self.info, "failed" if exc_type else "finished")
+        return False

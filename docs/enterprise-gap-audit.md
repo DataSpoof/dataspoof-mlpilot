@@ -14,7 +14,7 @@ Statuses describe the code, not production proof. Cloud deployment, load, penetr
 disaster-recovery evidence come from running them, not from this table. It is the source of
 truth for the roadmap. Update a row only with a linked change and its tests.
 
-*Last updated: 2.4.0 (modality engines, video and multimodal, domain intelligence, Command Center). See the [verified feature matrix](feature-matrix.md) for the current evidence per capability.*
+*Last updated: Unreleased after 2.4.1 (the MLPilot Console, Data Science Workspace, deep-learning engine, compute orchestration, load testing). See the [verified feature matrix](feature-matrix.md) for the current evidence per capability.*
 
 ## 1 · Interfaces & developer experience — P0
 
@@ -24,7 +24,7 @@ truth for the roadmap. Update a row only with a linked change and its tests.
 | CLI for every stage | ✅ | `mlpilot …` (serve, score, train, gate, plan, run, approve, …) |
 | Notebooks | ✅ | Seven master notebooks executed before each release - tabular, text, image, audio, video, multimodal and autonomous ML (`examples/01_…` to `07_…`) - plus the Titanic and enterprise walkthroughs |
 | REST API | ✅ | `deploy.server` (WSGI / ASGI) |
-| Web workspace (EDA studio, pipeline builder, experiment studio …) | 🟡 | Hub UI covers runs, models, approvals and audit. The full studio suite is a frontend project |
+| Web workspace (EDA studio, pipeline builder, experiment studio …) | ✅ | The MLPilot Console: notebooks on Jupyter kernels, SQL editor, Python console, data explorer, experiments studio, plus compute, monitoring, deployment and governance screens (`test_workspace_studio`, `test_console`) |
 | AI copilot (permission-aware) | ❌ | Builds on the execution engine's tool registry |
 | IDE integrations | ⚪ | |
 
@@ -37,7 +37,7 @@ truth for the roadmap. Update a row only with a linked change and its tests.
 | CDC, late-arriving data, backfills | ❌ | |
 | Kinesis, Flink | ⚪ | |
 | Lakehouse tables (Iceberg, Delta) | ❌ | Polars can read Delta; no managed writer or versioned table support |
-| Connector health checks | ❌ | |
+| Connector health checks | ✅ | `POST /api/connectors/{id}/test` really connects where a client is installed; plaintext secrets are refused (`test_console`) |
 
 ## 3 · Data engineering & quality — P0
 
@@ -78,7 +78,7 @@ truth for the roadmap. Update a row only with a linked change and its tests.
 | Forecasting, causal, anomaly, clustering | ✅ | |
 | Cost-aware AutoML (best model under latency, size and budget) | ✅ | Engine `automl` step searches for the best model within the limits; budget stop |
 | Data labeling and active learning | ✅ | `labeling` (uncertainty / diverse selection, label queue, agreement, simulation) |
-| Deep learning engine (PyTorch / transformers), GPU | ❌ | |
+| Deep learning engine (PyTorch / transformers), GPU | ✅ | `mlpilot.dl` (one training contract for tables, sequences and images; PyTorch + Keras 3; checkpoints, DDP, GPU selection, Optuna) plus pretrained vision / audio classifiers and text fine-tuning (`test_dl`, `test_vision_engine`, `test_audio_engine`, `test_text_multilingual`) |
 | LLM fine-tuning, RAG, LLM evaluation | ❌ | |
 | Recommendation systems | ⚪ | |
 | Distillation and pruning | ❌ | Quantization (int8 / fp16) exists |
@@ -146,7 +146,7 @@ truth for the roadmap. Update a row only with a linked change and its tests.
 | Human approval checkpoints (four-eyes, tied to inputs) | ✅ | `orchestration.approve` |
 | Run log, cost per step, reproducibility manifest | ✅ | `events.jsonl`, `state.json`, `manifest.json` |
 | Natural-language goals (rules + optional Claude, validated) | ✅ | `goal_from_text` |
-| Durable distributed execution (Temporal, Argo, KEDA) | ❌ | The engine runs in-process; a backend interface is next |
+| Durable distributed execution (Temporal, Argo, KEDA) | 🟡 | Jobs survive the Hub: workers claim them (compare-and-set), report progress, honour pause / cancel, and can run each job as a Kubernetes Job (`test_compute_workers`). Not built: Temporal / Argo backends, automatic re-queue of jobs whose worker died |
 | Specialised agents (data, research, training, ops) | ❌ | They plug in as planners over the same tool registry |
 
 ## 13 · Autonomous incident management — P1
@@ -170,8 +170,8 @@ truth for the roadmap. Update a row only with a linked change and its tests.
 |---|---|---|
 | Rust engine, Polars | ✅ | |
 | Spark / Ray / Dask scoring | ✅ | `scale` |
-| Compute router (pick the engine by data size and memory) | ❌ | |
-| GPU workers, spot instances, scale to zero | ❌ | |
+| Compute router (pick the engine by data size and memory) | ✅ | `mlpilot.bigdata.plan`: local, Dask, Ray or Spark from data size, modality, operation, memory, cores, GPUs, deadline and budget (`test_bigdata`) |
+| GPU workers, spot instances, scale to zero | 🟡 | GPU workers (`mlpilot hub worker`, Kubernetes Jobs with `nvidia.com/gpu` requests), GPU hours and cost per job (`test_compute_workers`). Not built: spot / preemptible handling, scale to zero |
 
 ## 16 · Enterprise security & compliance — P0
 
@@ -216,7 +216,7 @@ truth for the roadmap. Update a row only with a linked change and its tests.
 | Unit and integration tests (about 390), mypy, multi-OS wheel CI | ✅ | `tests/`, `.github/workflows/CI.yml` |
 | End-to-end lifecycle test | ✅ | `tests/test_orchestration.py` |
 | Fault injection (killed runs, tampered artifacts, concurrent promotions, failing models) | ✅ | `tests/test_fault_injection.py` |
-| Load tests at scale | ❌ | |
+| Load tests at scale | 🟡 | `mlpilot loadtest` with SLO gates (`test_loadtest`). Evidence at scale needs a run against a real deployment; none is recorded yet |
 | Release certification pipeline | ✅ | CI `certify` job (gates every release; uploads the evidence) |
 
 ## Not code: evidence that has to be earned

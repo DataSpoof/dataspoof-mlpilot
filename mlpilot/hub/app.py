@@ -169,9 +169,10 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
         finally:
             _REQUEST.reset(token)
         resp.headers.update({"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
-                             "Referrer-Policy": "no-referrer", "Cache-Control": "no-store",
-                             "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' "
-                                                        "'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'"})
+                             "Referrer-Policy": "no-referrer", "Cache-Control": "no-store"})
+        if "content-security-policy" not in resp.headers:          # a route may set a stricter one (report exports)
+            resp.headers["Content-Security-Policy"] = ("default-src 'self'; script-src 'self'; style-src 'self' "
+                                                       "'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'")
         return resp
 
     def db():
@@ -306,7 +307,8 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
 
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     def ui_page():
-        return (Path(__file__).parent / "ui.html").read_text(encoding="utf-8")
+        console = Path(__file__).parent / "web" / "index.html"      # the console when built, else the classic UI
+        return (console if console.is_file() else Path(__file__).parent / "ui.html").read_text(encoding="utf-8")
 
     @app.get("/ui.js", include_in_schema=False)
     def ui_js():
@@ -523,7 +525,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         rows = session.scalars(select(Membership).where(Membership.workspace_id == ws.id))
-        return [{"user": m.user.email or m.user.subject, "user_id": m.user_id, "role": m.role} for m in rows]
+        return [{"user": m.user.email or m.user.subject, "user_id": m.user_id, "name": m.user.name, "role": m.role} for m in rows]
 
     @app.delete("/api/workspaces/{ws_name}/members/{user_id}")
     def remove_member(ws_name: str, user_id: str, request: Request, user: User = Depends(current_user),
@@ -832,10 +834,14 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
     from types import SimpleNamespace
 
     from .platform import add_platform_routes
-    add_platform_routes(app, SimpleNamespace(
+    deps = SimpleNamespace(
         db=db, current_user=current_user, workspace=workspace, authorize=authorize, ip=ip, meter=meter, store=store,
         Session=Session, jsonable=_jsonable, check_gates=check_gates, version_row=version_row,
-        check_quota=check_quota, max_bytes=max_bytes))
+        check_quota=check_quota, max_bytes=max_bytes)
+    add_platform_routes(app, deps)
+    from .console_api import add_console_routes, add_console_ui
+    add_console_routes(app, deps)
+    add_console_ui(app)                      # last: its client-side-routing fallback catches unmatched paths
     return app
 
 

@@ -5,6 +5,7 @@
 //! the Python frontend can hand columns straight from Polars/pandas.
 
 mod clean;
+mod sketch;
 mod stats;
 mod text;
 
@@ -191,5 +192,10 @@ fn _rustcore(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fix_mojibake, m)?)?;
     m.add_function(wrap_pyfunction!(normalize_booleans, m)?)?;
     m.add_function(wrap_pyfunction!(replace_disguised_missing, m)?)?;
+    m.add_class::<sketch::HyperLogLog>()?;
+    m.add_class::<sketch::KllSketch>()?;
+    m.add_class::<sketch::BloomFilter>()?;
+    m.add_function(wrap_pyfunction!(sketch::hash_buckets, m)?)?;
+    m.add_function(wrap_pyfunction!(sketch::hash_strings, m)?)?;
     Ok(())
 }

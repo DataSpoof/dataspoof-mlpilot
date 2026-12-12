@@ -88,8 +88,16 @@ nav:
       - Deployment: guide/deployment.md
       - Monitoring: guide/monitoring.md
       - Insights & reporting: guide/insights.md
+      - AutoBI (dashboards & AI BI): guide/autobi.md
       - Hub (platform server): guide/hub.md
       - Command Center: guide/command-center.md
+      - Console (enterprise UI): guide/console.md
+      - Data Science Workspace: guide/workspace.md
+      - Deep learning: guide/deep-learning.md
+      - Compute intelligence: guide/compute-intelligence.md
+      - ZeroGPU (data larger than RAM): guide/zerogpu.md
+      - Compute workers: guide/workers.md
+      - Load testing: guide/load-testing.md
       - Forecasting: guide/forecasting.md
       - Causal & uplift: guide/causal.md
       - Anomaly detection: guide/anomaly.md
@@ -125,6 +133,7 @@ nav:
       - Deployment: reference/deploy.md
       - Monitoring: reference/monitoring.md
       - Insights: reference/insights.md
+      - AutoBI: reference/autobi.md
       - Hub: reference/hub.md
       - Forecasting: reference/forecast.md
       - Causal & uplift: reference/causal.md
@@ -149,7 +158,14 @@ nav:
       - Autonomous engine: reference/orchestration.md
       - Operations: reference/operations.md
       - Model privacy: reference/model_privacy.md
+      - Deep learning: reference/dl.md
+      - Compute intelligence: reference/mci.md
+      - ZeroGPU: reference/zerogpu.md
   - Architecture: architecture.md
+  - Product blueprint: product-blueprint.md
+  - Problem coverage: problem-coverage.md
+  - Benchmarks:
+      - ZeroGPU (100GB Challenge): benchmarks/zerogpu.md
   - Project:
       - Changelog: changelog.md
       - Versioning & support: policies.md

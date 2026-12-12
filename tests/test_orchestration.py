@@ -203,3 +203,18 @@ def test_cost_aware_automl_finds_a_model_within_limits(tmp_path):
     assert attempts[-1]["meets_limits"] and attempts[-1]["model_mb"] <= 0.5
     assert all(not a["meets_limits"] for a in attempts[:-1])                  # it stopped at the first fit
     assert res.step("performance_profile")["summary"]["model_mb"] <= 0.5
+
+
+def test_the_allocator_can_train_instead_of_automl(tmp_path):
+    goal = _goal(tmp_path, deploy="none", trainer="allocate", usd_per_point=50, time_budget=30,
+                 include=["logistic_regression", "hist_gradient_boosting"], min_metrics={"roc_auc": 0.6})
+    wf = orc.plan(goal)
+    assert next(s for s in wf.steps if s.id == "automl").tool == "allocate"
+    res = orc.run(goal, tmp_path / "a", data=_data(800))
+    assert res.status == "succeeded", res.summary()
+    out = res.step("automl")["summary"]
+    assert out["decisions"] >= 1 and out["metric"] == "auc" and out["spent_usd"] >= 0 and out["stop_reason"]
+    assert (tmp_path / "a" / "compute-ledger.jsonl").exists()          # the next run of this goal learns from these
+    assert res.step("evaluate")["status"] == "done"
+    with pytest.raises(GoalError, match="trainer"):
+        Goal.from_dict({**goal.to_dict(), "trainer": "magic"})

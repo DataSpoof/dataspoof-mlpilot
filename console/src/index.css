@@ -1,0 +1,90 @@
+@import "@fontsource/inter/400.css";
+@import "@fontsource/inter/500.css";
+@import "@fontsource/inter/600.css";
+@import "@fontsource/inter/700.css";
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ── motion tokens ───────────────────────────────────────────────────────────
+   A professional console: crisp and fast. Everything the user triggers stays under 250 ms,
+   enters with a strong ease-out, moves on screen with ease-in-out, and exits faster than it entered.
+   Only transform and opacity animate. Things used many times a minute (sidebar, route changes,
+   the command palette) don't animate at all. */
+:root {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+html, body { background: #0b1634; }
+body { font-family: Inter, system-ui, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; color: #0f172a; }
+.recharts-wrapper { font-family: inherit; }
+.recharts-tooltip-wrapper { outline: none; }
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
+aside::-webkit-scrollbar-thumb { background: #1c2e60; }
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
+/* Pressables: colour on hover, a subtle press on :active so the click is felt. */
+.press {
+  transition-property: color, background-color, border-color, box-shadow, transform;
+  transition-duration: 160ms;
+  transition-timing-function: var(--ease-out);
+}
+.press:active:not(:disabled) { transform: scale(0.97); }
+
+/* Popovers scale in from their trigger (set --origin to where the trigger is). */
+.pop {
+  transform-origin: var(--origin, top right);
+  transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out);
+}
+@starting-style { .pop { opacity: 0; transform: scale(0.97) translateY(-4px); } }
+
+/* Modals stay centred: they aren't anchored to a trigger. */
+.backdrop { transition: opacity 200ms ease; }
+@starting-style { .backdrop { opacity: 0; } }
+.dialog { transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out); }
+@starting-style { .dialog { opacity: 0; transform: scale(0.96); } }
+
+/* Toasts enter from the bottom and leave the same way (faster), so the motion says where they went. */
+.toast { transition: opacity 400ms ease, transform 400ms ease; }
+@starting-style { .toast { opacity: 0; transform: translateY(100%); } }
+.toast[data-leaving] { opacity: 0; transform: translateY(100%); transition-duration: 200ms; }
+
+/* Mobile navigation drawer: in from the left on the iOS drawer curve, out the same way, faster. */
+.drawer { transition: transform 280ms var(--ease-drawer); }
+@starting-style { .drawer { transform: translateX(-100%); } }
+[data-leaving] .drawer { transform: translateX(-100%); transition-duration: 200ms; transition-timing-function: var(--ease-out); }
+.drawer-backdrop { transition: opacity 280ms ease; }
+@starting-style { .drawer-backdrop { opacity: 0; } }
+[data-leaving] .drawer-backdrop { opacity: 0; transition-duration: 200ms; }
+
+/* Tab indicator: one element that moves between tabs (transform only). */
+.tab-indicator {
+  transform-origin: left;
+  transition: transform 220ms var(--ease-in-out);
+}
+.tab-indicator[data-instant] { transition: none; }
+
+/* Progress fill moves with transform, not width. */
+.progress-fill { transition: transform 300ms var(--ease-out); }
+
+.chevron { transition: transform 200ms var(--ease-out); }
+
+kbd.key {
+  display: inline-grid; place-items: center; min-width: 1.35rem; height: 1.35rem; padding: 0 0.3rem;
+  border-radius: 0.35rem; font: 600 11px/1 Inter, system-ui, sans-serif;
+}
+
+/* Reduced motion: fewer, gentler animations. Opacity stays (it explains what changed); movement goes. */
+@media (prefers-reduced-motion: reduce) {
+  .press:active:not(:disabled) { transform: none; }
+  @starting-style {
+    .pop, .dialog { transform: none; }
+    .toast, .drawer { transform: none; }
+  }
+  .toast[data-leaving], [data-leaving] .drawer { transform: none; }
+  .tab-indicator, .progress-fill, .chevron { transition: none; }
+}

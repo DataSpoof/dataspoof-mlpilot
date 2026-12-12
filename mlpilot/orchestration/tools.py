@@ -279,6 +279,37 @@ def _automl(ctx: RunContext, max_attempts: int = 4) -> dict:
             "leaderboard": board.select("model", "score").head(5).to_dicts() if "score" in board.columns else []}
 
 
+_ALLOC_METRIC = {"roc_auc": "auc", "auc": "auc", "accuracy": "accuracy", "f1": "f1", "f1_macro": "f1", "r2": "r2", "rmse": "rmse",
+                 "neg_root_mean_squared_error": "rmse", "mae": "mae", "neg_mean_absolute_error": "mae"}
+_ALLOC_FAMILY = {"logistic_regression": "linear", "ridge": "linear", "linear": "linear", "hist_gradient_boosting": "hist_gradient_boosting",
+                 "random_forest": "random_forest", "extra_trees": "extra_trees", "lightgbm": "lightgbm", "xgboost": "xgboost"}
+
+
+@register_tool("allocate", "Spend the training time where it pays (mlpilot.mci.allocate): cheap looks, full runs, tuning or a "
+               "blend, one at a time, until nothing is worth its cost; keep the chosen model",
+               goal_fields=("target", "metric", "time_budget", "include", "seed", "usd_per_point", "cpu_hour_usd"))
+def _allocate(ctx: RunContext) -> dict:
+    from ..mci import ComputeLedger, Utility, allocate
+    g = ctx.goal
+    train = ctx.get("train")
+    fams = sorted({_ALLOC_FAMILY[f] for f in (g.include or []) if f in _ALLOC_FAMILY}) or None
+    res = allocate(train, g.target, metric=_ALLOC_METRIC.get(str(g.metric), "auto") if g.metric else "auto",
+                   budget_usd=float(g.time_budget) / 3600 * float(g.cpu_hour_usd), time_limit_s=float(g.time_budget),
+                   utility=Utility(usd_per_point=g.usd_per_point, usd_per_hour=float(g.cpu_hour_usd)), families=fams,
+                   ledger=ComputeLedger(ctx.dir / "compute-ledger.jsonl"), seed=g.seed)
+    for d in res.decisions:
+        ctx.log("allocate", step=d.step, action=d.action, net_usd=d.net_usd, actual=d.actual.get("metric"))
+    if res.exportable:
+        raise RuntimeError(f"The allocation didn't produce a model to keep: {res.exportable}")
+    target = ctx.path("model")
+    if target.exists():
+        shutil.rmtree(target)
+    res.save(target)
+    ctx._cache.pop("model", None)                      # later steps load it as an AutoML model
+    return {"best": res.best, "validation": res.validation, "holdout": res.test, "metric": res.metric, "spent_usd": res.spent_usd,
+            "decisions": len(res.decisions), "stop_reason": res.stop_reason, "kept_steps": res.kept_steps}
+
+
 def _metric_value(metrics: dict, name: str):
     for key in (name, f"{name}_macro", f"{name}_ovr", f"{name}_weighted"):
         v = metrics.get(key)

@@ -10,7 +10,7 @@ description = "MLPilot hub: The MLPilot Hub / Command Center web platform"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
-dependencies = ["dataspoof-mlpilot[server]==2.4.1"]
+dependencies = ["dataspoof-mlpilot[hub]==2.4.1"]
 
 [project.urls]
 Homepage = "https://github.com/DataSpoof/dataspoof-mlpilot"
