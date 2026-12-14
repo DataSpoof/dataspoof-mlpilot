@@ -259,3 +259,29 @@ def test_platform_glossary_and_ui(cc):
     js = client.get("/ui.js").text
     assert "/autopilot/plan" in js and "/studio/preview" in js and "/governance" in js
     assert client.get("/api/workspaces/telco/overview").status_code == 401
+
+
+def test_autopilot_target_matches_the_column_whatever_the_case(cc):
+    client, T, H = cc
+    ds = _upload(client, H, T["alice"], _telco()).json()
+    plan = client.post("/api/workspaces/telco/autopilot/plan",       # typed in lower case; the column is "Churn"
+                       json={"text": "predict churn with AUC above 0.55", "dataset_id": ds["id"], "overrides": FAST},
+                       headers=H(T["alice"]))
+    assert plan.status_code == 200, plan.text
+    assert plan.json()["goal"]["target"] == "Churn"
+    bad = client.post("/api/workspaces/telco/autopilot/plan",
+                      json={"text": "predict chrun", "dataset_id": ds["id"], "overrides": FAST}, headers=H(T["alice"]))
+    assert bad.status_code == 422 and "no column 'chrun'" in bad.json()["detail"] and "Churn" in bad.json()["detail"]
+    goal = {**plan.json()["goal"], "target": "churn", "deploy": "none"}            # a hand-edited goal is matched too
+    r = client.post("/api/workspaces/telco/autopilot/runs", json={"goal": goal, "dataset_id": ds["id"]}, headers=H(T["alice"]))
+    assert r.status_code == 202, r.text
+    assert r.json()["goal"]["target"] == "Churn" and r.json()["status"] != "failed", r.json()
+
+
+def test_uploads_read_number_columns_with_gap_markers_as_numbers():
+    from mlpilot.hub.platform import _read_upload
+    df = _read_upload("t.csv", b"spend,label,rate,dash,count\n10,x,1.5,-,1\n-,y,N/A,-,2\n12,-,2.5,-,NA\n")
+    assert df.schema["spend"] == pl.Int64 and df["spend"].to_list() == [10, None, 12]     # one "-" doesn't make it text
+    assert df.schema["rate"] == pl.Float64 and df["rate"].null_count() == 1
+    assert df["label"].to_list() == ["x", "y", "-"]                                          # real text keeps its "-"
+    assert df.schema["dash"] == pl.String and df.schema["count"] == pl.Int64

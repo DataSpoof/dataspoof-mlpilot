@@ -121,10 +121,33 @@ def _read_upload(name: str, blob: bytes) -> pl.DataFrame:
         except Exception:
             return pl.read_json(io.BytesIO(blob))
     if low.endswith((".xlsx", ".xls")):
-        return pl.read_excel(buf)
+        return _numbers_with_gaps(pl.read_excel(buf))
     if low.endswith(".tsv"):
-        return pl.read_csv(buf, separator="\t", infer_schema_length=10_000, try_parse_dates=True)
-    return pl.read_csv(buf, infer_schema_length=10_000, try_parse_dates=True)
+        return _numbers_with_gaps(pl.read_csv(buf, separator="\t", infer_schema_length=10_000, try_parse_dates=True))
+    return _numbers_with_gaps(pl.read_csv(buf, infer_schema_length=10_000, try_parse_dates=True))
+
+
+_GAP_MARKERS = ("", "-", "--", "?", "na", "n/a", "nan", "null", "none", "#n/a", "missing")
+
+
+def _numbers_with_gaps(df: pl.DataFrame) -> pl.DataFrame:
+    """A text column whose values are all numbers or empty-value markers ("-", "NA", "N/A", "?", …)
+    becomes numeric, the markers missing values. One "-" in a spreadsheet shouldn't make a whole
+    column of amounts text. Columns with any other text are left as they are."""
+    out = []
+    for c, t in df.schema.items():
+        if t != pl.String:
+            continue
+        s = df[c].str.strip_chars()
+        gap = s.str.to_lowercase().is_in(list(_GAP_MARKERS))
+        num = s.str.replace_all(",", "").cast(pl.Float64, strict=False)
+        real = s.is_not_null() & ~gap
+        if real.sum() == 0 or (real & num.is_null()).any():
+            continue                                         # nothing numeric, or genuine text: leave it
+        vals = pl.when(gap).then(None).otherwise(num)
+        whole = bool((num.filter(real) % 1 == 0).all())
+        out.append(vals.cast(pl.Int64 if whole else pl.Float64).alias(c))
+    return df.with_columns(out) if out else df
 
 
 def _summaries(df: pl.DataFrame) -> dict:
@@ -646,10 +669,34 @@ def add_platform_routes(app, deps: SimpleNamespace):
                 overrides["domain"] = d.domain["domain"]
         try:
             goal = goal_from_text(body.text, use_llm=body.use_llm, **overrides)
+            if body.dataset_id:                       # "predict sales" means the dataset's Sales column
+                from ..orchestration import Goal
+                gd = goal.to_dict()
+                _resolve_target(gd, d.schema or {})
+                goal = Goal.from_dict(gd)
             wf = plan(goal)
         except (GoalError, ValueError) as exc:
             raise HTTPException(422, str(exc)) from None
         return {"goal": goal.to_dict(), "yaml": goal.to_yaml(), "plan": wf.describe(), "steps": wf.to_dict()["steps"]}
+
+    def _resolve_target(goal_d: dict, schema: dict) -> None:
+        """Match the goal's target to the dataset's column, ignoring case, spaces and underscores
+        ("sales" -> "Sales", "churn flag" -> "Churn_Flag"); a target that matches nothing is refused here,
+        with the columns, rather than failing the run's first step."""
+        import re
+        t = goal_d.get("target")
+        if not t or not schema or t in schema:
+            return
+
+        def norm(s) -> str:
+            return re.sub(r"[\s_\-]+", "", str(s).lower())
+        hits = [c for c in schema if norm(c) == norm(t)]
+        if len(hits) == 1:
+            goal_d["target"] = hits[0]
+            return
+        cols = list(schema)
+        raise HTTPException(422, f"The dataset has no column {t!r}" + (f" (several match: {hits})" if hits else "")
+                            + f". Columns: {', '.join(map(str, cols[:40]))}{' …' if len(cols) > 40 else ''}")
 
     def _target_in(text: str) -> bool:
         import re
@@ -663,8 +710,9 @@ def add_platform_routes(app, deps: SimpleNamespace):
         check_quota(session, ws.org_id, "max_runs_per_day")
         goal_d = dict(body.goal)
         if body.dataset_id:
-            dataset_row(session, user, body.dataset_id, "viewer")
+            ds_row_ = dataset_row(session, user, body.dataset_id, "viewer")
             goal_d["data"] = None                     # the run uses the stored dataset version
+            _resolve_target(goal_d, ds_row_.schema or {})
         elif goal_d.get("data"):
             raise HTTPException(422, "Upload the data as a dataset first (AutoPilot doesn't read server paths)")
         goal_d["registry"] = str(runs_root / ws.id / "registry")
