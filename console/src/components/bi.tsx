@@ -22,7 +22,7 @@ import {
 export const PALETTE = [C.blue, C.purple, C.sky, C.green, C.amber, C.pink, C.teal, C.orange, C.violet, C.red, C.slate];
 const axis = { stroke: "#94a3b8", fontSize: 11.5, tickLine: false, axisLine: false } as const;
 const grid = <CartesianGrid stroke="#eef2f7" vertical={false} />;
-const tip = { contentStyle: { borderRadius: 8, border: "1px solid #e6eaf2", fontSize: 12, padding: "6px 10px" }, labelStyle: { fontWeight: 600 } };
+const tip = { contentStyle: { borderRadius: 12, border: "1px solid #e6e8f2", fontSize: 12, padding: "8px 12px", boxShadow: "0 12px 28px -10px rgba(15,17,38,.25)" }, labelStyle: { fontWeight: 600, color: "#0f1126" } };
 
 // ── the chart renderer ──────────────────────────────────────────────────────
 type ChartProps = { chart: Chart; data: TileData; currency?: string | null; height?: number; type?: string; compact?: boolean };
@@ -49,7 +49,7 @@ export function BiChart({ chart, data, currency, height = 240, type, compact }: 
     return (
       <Box h={height}><BarChart data={data.rows} margin={{ top: 6, right: 6, bottom: 0, left: -6 }} barCategoryGap={1}>
         {grid}<XAxis dataKey="bin" {...axis} interval="preserveStartEnd" minTickGap={20} /><YAxis {...axis} width={44} />
-        <Tooltip {...tip} cursor={{ fill: "#f1f5f9" }} /><Bar dataKey="count" name="Rows" fill={C.blue} radius={[2, 2, 0, 0]} isAnimationActive={false} />
+        <Tooltip {...tip} cursor={{ fill: "#f0f1f7" }} /><Bar dataKey="count" name="Rows" fill={C.blue} radius={[2, 2, 0, 0]} isAnimationActive={false} />
       </BarChart></Box>
     );
   }
@@ -169,7 +169,7 @@ export function BiChart({ chart, data, currency, height = 240, type, compact }: 
           {grid}
           <XAxis dataKey={d0.name} {...axis} tickFormatter={xLabel(d0)} interval="preserveStartEnd" minTickGap={10} />
           <YAxis {...axis} width={52} tickFormatter={fmt(m0)} />
-          <Tooltip {...tip} cursor={{ fill: "#f1f5f9" }} labelFormatter={(v: any) => (d0.format === "date" ? periodLabel(v, grain, true) : v)}
+          <Tooltip {...tip} cursor={{ fill: "#f0f1f7" }} labelFormatter={(v: any) => (d0.format === "date" ? periodLabel(v, grain, true) : v)}
             formatter={(v: any, n: any, p: any) => [typeof v === "number" ? fmtValue(v, m0.format, currency) + (growth && p?.payload?.[growth.name] != null ? ` (${(p.payload[growth.name] * 100).toFixed(1)}%)` : "") : v, n]} />
           {keys.map((k, i) => (
             <Bar key={k} dataKey={k} stackId={pivot && !grouped ? "s" : undefined} fill={pivot ? PALETTE[i % PALETTE.length] : C.blue} isAnimationActive={false}

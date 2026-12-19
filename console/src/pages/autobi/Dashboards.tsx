@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { Folder, FolderPlus, LayoutGrid, List, Lock, Plus, RotateCcw, Star, Users } from "lucide-react";
+import { Folder, FolderPlus, LayoutGrid, List, Lock, Plus, RotateCcw, Star, Users, Wand2 } from "lucide-react";
 import { Avatar, Badge, Button, Card, cx, Empty, ErrorBox, Loading } from "../../components/ui";
 import { Field, inputCls, Modal, RowMenu, SearchInput, Toast, Toggle } from "../../components/controls";
 import { Spark } from "../../components/bi";
@@ -10,6 +10,7 @@ import { useWorkspace } from "../../lib/workspace";
 import { ago, dateTime } from "../../lib/format";
 import { biPath, type DashCard, useBiDataset } from "../../lib/bi";
 import { BiPage, DatasetPicker } from "./common";
+import { RawAndCleanedModal, StagePill } from "./stage";
 
 type Folders = { system: { id: string; name: string; count: number }[]; folders: { id: string; name: string; count: number }[]; owners: { id: string; name?: string }[] };
 
@@ -24,6 +25,7 @@ export default function BiDashboards() {
   const [layout, setLayout] = useState<"grid" | "list">("grid");
   const [sel, setSel] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [pairing, setPairing] = useState(false);
   const [toast, setToast] = useState<{ text: string; tone: "green" | "red" } | null>(null);
   const folders = useHub<Folders>("/api/workspaces/{ws}/autobi/folders");
   const list = useHub<DashCard[]>("/api/workspaces/{ws}/autobi/dashboards", { folder, q: q.trim() || undefined, sort, owner: owner || undefined });
@@ -40,7 +42,7 @@ export default function BiDashboards() {
   const selected = rows.find((r) => r.id === sel) || null;
 
   return (
-    <BiPage actions={<><DatasetPicker ds={ds} /><Button variant="primary" icon={Plus} onClick={() => setCreating(true)} disabled={!ds.id}>New Dashboard</Button></>}>
+    <BiPage actions={<><DatasetPicker ds={ds} /><Button icon={Wand2} onClick={() => setPairing(true)} disabled={!ds.id}>Raw + cleaned</Button><Button variant="primary" icon={Plus} onClick={() => setCreating(true)} disabled={!ds.id}>New Dashboard</Button></>}>
       <div className="grid gap-4 xl:grid-cols-[220px_minmax(0,1fr)_330px]">
         <Card title="Folders" action={<button aria-label="New folder" title="New folder" onClick={newFolder} className="press rounded-md p-1 text-brand-600 hover:bg-brand-50"><FolderPlus className="h-4 w-4" /></button>} bodyClass="pt-2">
           <nav className="space-y-0.5 text-[13.5px]">
@@ -79,6 +81,8 @@ export default function BiDashboards() {
 
         {selected ? <Detail d={selected} folders={(folders.data?.folders || []).map((f) => f.name)} act={act} /> : <Card title="Details"><Empty>Select a dashboard.</Empty></Card>}
       </div>
+      <RawAndCleanedModal open={pairing} onClose={() => setPairing(false)} datasetId={ds.id}
+        datasetLabel={ds.datasets.find((x) => x.id === ds.id)?.name} />
       <NewDashboard open={creating} onClose={() => setCreating(false)} datasetId={ds.id} folders={(folders.data?.folders || []).map((f) => f.name)} />
       <Toast message={toast?.text || null} tone={toast?.tone} onClose={() => setToast(null)} />
     </BiPage>
@@ -116,6 +120,7 @@ function DashTile({ d, layout, active, onSelect, onStar, onDuplicate, onDelete }
         {star}
         <div className="min-w-0 flex-1"><Link to={`/autobi/dashboards/${d.id}`} onClick={(e) => e.stopPropagation()} className="truncate font-semibold text-ink-900 hover:text-brand-600">{d.name}</Link>
           <div className="truncate text-[12px] text-ink-500">{d.folder || "No folder"} · {d.tiles} charts · {d.owner?.name} · updated {ago(d.updated_at)}</div></div>
+        <StagePill stage={d.stage} className="hidden sm:inline-flex" />
         <div className="hidden gap-1 md:flex">{d.tags.slice(0, 3).map((t) => <Badge key={t} tone="gray">{t}</Badge>)}</div>
         {d.access === "private" && <Lock className="h-4 w-4 text-ink-400" aria-label="Private" />}
         {menu}
@@ -124,7 +129,7 @@ function DashTile({ d, layout, active, onSelect, onStar, onDuplicate, onDelete }
   }
   return (
     <div onClick={onSelect} className={cx("flex cursor-pointer flex-col rounded-xl border bg-white p-3 shadow-card", active ? "border-brand-400 ring-1 ring-brand-200" : "border-line hover:border-slate-300")}>
-      <Preview d={d} />
+      <div className="relative"><Preview d={d} />{d.stage && <StagePill stage={d.stage} className="absolute right-2 top-2 shadow-sm" />}</div>
       <div className="mt-2 flex items-start gap-1">
         <div className="min-w-0 flex-1">
           <Link to={`/autobi/dashboards/${d.id}`} onClick={(e) => e.stopPropagation()} className="block truncate text-[14.5px] font-semibold text-ink-900 hover:text-brand-600">{d.name}</Link>
@@ -150,7 +155,7 @@ function Detail({ d, folders, act }: { d: DashCard; folders: string[]; act: (fn:
         <div><div className="text-[16px] font-bold text-ink-900">{d.name}</div>{d.description && <p className="mt-0.5 text-ink-500">{d.description}</p>}</div>
         <dl className="grid grid-cols-[110px_1fr] gap-x-2 gap-y-1.5">
           <dt className="text-ink-500">Owner</dt><dd className="flex items-center gap-1.5 font-medium"><Avatar name={d.owner?.name} size={18} />{d.owner?.name}</dd>
-          <dt className="text-ink-500">Dataset</dt><dd className="font-medium">{d.dataset ? `${d.dataset.name} v${d.dataset.version}` : "–"}</dd>
+          <dt className="text-ink-500">Dataset</dt><dd className="flex flex-wrap items-center gap-1.5 font-medium">{d.dataset ? `${d.dataset.name} v${d.dataset.version}` : "–"}<StagePill stage={d.stage} /></dd>
           <dt className="text-ink-500">Folder</dt><dd>
             <select aria-label="Folder" disabled={!d.can_edit} value={d.folder || ""} onChange={(e) => patch({ folder: e.target.value || "" }, "Moved")} className="rounded-md border border-line bg-white px-1.5 py-0.5">
               <option value="">No folder</option>{folders.map((f) => <option key={f}>{f}</option>)}</select></dd>
@@ -184,7 +189,7 @@ function Detail({ d, folders, act }: { d: DashCard; folders: string[]; act: (fn:
             {canAdmin && <button onClick={() => patch({ shared_with: d.shared_with.filter((x) => x?.id !== p.id).map((x) => x!.id) })} className="text-[12px] text-red-600 hover:underline">Remove</button>}</div>)}</div>
           {canAdmin && <form className="mt-1.5 flex gap-1.5" onSubmit={(e) => { e.preventDefault(); if (share.trim()) { patch({ shared_with: [...d.shared_with.map((x) => x!.id), share.trim()] }, "Shared"); setShare(""); } }}>
             <input value={share} onChange={(e) => setShare(e.target.value)} placeholder="Email of a workspace member" aria-label="Share with" className="min-w-0 flex-1 rounded-md border border-line px-2 py-1 outline-none focus:border-brand-500" />
-            <Button>Share</Button></form>}
+            <Button type="submit" disabled={!share.trim()}>Share</Button></form>}
         </div>
         <div>
           <div className="mb-1 font-semibold text-ink-900">Versions</div>

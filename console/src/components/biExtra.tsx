@@ -10,7 +10,7 @@ import { type Col, type TileData, fmtValue, periodLabel } from "../lib/bi";
 
 const PAL = [C.blue, C.purple, C.sky, C.green, C.amber, C.pink, C.teal, C.orange, C.violet, C.red, C.slate];
 const axis = { stroke: "#94a3b8", fontSize: 11.5, tickLine: false, axisLine: false } as const;
-const tip = { contentStyle: { borderRadius: 8, border: "1px solid #e6eaf2", fontSize: 12, padding: "6px 10px" }, labelStyle: { fontWeight: 600 } };
+const tip = { contentStyle: { borderRadius: 12, border: "1px solid #e6e8f2", fontSize: 12, padding: "8px 12px", boxShadow: "0 12px 28px -10px rgba(15,17,38,.25)" }, labelStyle: { fontWeight: 600, color: "#0f1126" } };
 const UP = "#12b886", DOWN = "#e03131";
 const short = (s: string) => s.replace(/^Total /, "");
 
@@ -203,7 +203,7 @@ export function WaterfallChart({ data, currency, height }: { data: TileData; cur
           <CartesianGrid stroke="#eef2f7" vertical={false} />
           <XAxis dataKey="step" {...axis} interval={0} tick={{ fontSize: 11 }} tickFormatter={(s: string) => (s.length > 13 ? s.slice(0, 12) + "…" : s)} />
           <YAxis {...axis} width={56} domain={[lo, hi]} allowDataOverflow tickFormatter={(v) => fmtValue(v, f, currency)} />
-          <Tooltip {...tip} cursor={{ fill: "#f1f5f9" }} formatter={(_v: any, _n: any, p: any) => {
+          <Tooltip {...tip} cursor={{ fill: "#f0f1f7" }} formatter={(_v: any, _n: any, p: any) => {
             const r = p?.payload || {};
             return [r.type === "total" ? fmtValue(r.value, f, currency) : `${r.value >= 0 ? "+" : ""}${fmtValue(r.value, f, currency)}`, r.type === "total" ? "Total" : "Change"];
           }} />
@@ -447,7 +447,7 @@ export function ComboChart({ data, currency, height }: { data: TileData; currenc
           <YAxis yAxisId="l" {...axis} width={56} tickFormatter={(v) => fmtValue(v, bar.format, currency)} />
           {line && <YAxis yAxisId="r" orientation="right" {...axis} width={50} tickFormatter={(v) => fmtValue(v, line.format, currency)} />}
           {line?.format === "percent" && <ReferenceLine yAxisId="r" y={0} stroke="#cbd5e1" />}
-          <Tooltip {...tip} cursor={{ fill: "#f1f5f9" }} labelFormatter={(v: any) => (d0.format === "date" ? periodLabel(v, grain, true) : v)}
+          <Tooltip {...tip} cursor={{ fill: "#f0f1f7" }} labelFormatter={(v: any) => (d0.format === "date" ? periodLabel(v, grain, true) : v)}
             formatter={(v: any, n: any) => [fmtValue(v, fm.get(n), currency), short(String(n))]} />
           <Bar yAxisId="l" dataKey={bar.name} fill={C.blue} radius={[3, 3, 0, 0]} maxBarSize={40} isAnimationActive={false} />
           {line && <Line yAxisId="r" dataKey={line.name} stroke={C.amber} strokeWidth={2} dot={{ r: 2.5, fill: C.amber, strokeWidth: 0 }} connectNulls isAnimationActive={false} />}

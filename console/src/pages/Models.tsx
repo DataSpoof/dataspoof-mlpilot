@@ -7,6 +7,7 @@ import { algo, bytes, dateTime, metric, num, title as tt, usd } from "../lib/for
 import { RocChart } from "../components/charts";
 import { Badge, Button, C, Card, DataTable, ErrorBox, KpiCard, KpiRow, KV, Loading, PageHeader, Progress, StatusBadge, Tabs, cx, Empty } from "../components/ui";
 import { ModelIcon } from "../components/deploy";
+import { RowMenu } from "../components/controls";
 
 export default function Models() {
   const nav = useNavigate();
@@ -55,7 +56,9 @@ export default function Models() {
               <ModelIcon modality={s.modality} className="h-10 w-10" />
               <div className="min-w-0 flex-1"><div className="flex items-center gap-2 text-[22px] font-bold">{s.name}<Star className="h-5 w-5 text-ink-400" /></div>
                 <div className="text-[13px] text-ink-700">{algo(s.algorithm)} | Version: v{s.version}{s.project && <> | Project: {s.project}</>}</div></div>
-              <StatusBadge status={s.stage} dot /><Button className="!px-2.5" icon={MoreHorizontal}>{""}</Button>
+              <StatusBadge status={s.stage} dot /><RowMenu button label={`More actions for ${s.name}`} items={[
+                { label: "Compare models", onClick: () => nav("/models/compare") }, { label: "Deploy a version", onClick: () => nav("/deployments/new") },
+                { label: "Copy model name", onClick: () => navigator.clipboard?.writeText(s.name) }]} />
             </div>
             <Tabs active={tab} onChange={setTab} tabs={[{ key: "overview", label: "Overview", icon: Gauge }, { key: "metrics", label: "Metrics", icon: BarChart3 }, { key: "artifacts", label: "Artifacts", icon: Box },
               { key: "versions", label: "Versions", icon: GitBranch }, { key: "deployment", label: "Deployment", icon: Rocket }, { key: "monitoring", label: "Monitoring", icon: Activity },

@@ -266,3 +266,45 @@ def test_model_performance_dashboard(hub):
     labels = {k["label"] for k in md["kpis"]}
     assert {"Accuracy", "Precision", "Recall"} <= labels and {t["id"] for t in md["tiles"]} >= {"cm", "roc", "fi"}
     assert c.get("/api/workspaces/shop/autobi/models/nope", headers=H(T["carol"])).status_code == 404
+
+
+def test_raw_and_cleaned_dashboards(hub):
+    c, H, T, _, _, _, df, _ = hub
+    dirty = df.head(1500)
+    dirty = dirty.with_columns(pl.when(pl.int_range(pl.len()) % 7 == 0).then(None).otherwise(pl.col("revenue")).alias("revenue"))
+    dirty = pl.concat([dirty, dirty.head(60)])                                  # 60 duplicate rows
+    buf = io.BytesIO()
+    dirty.write_parquet(buf)
+    up = c.post("/api/workspaces/other/datasets", files={"file": ("d.parquet", buf.getvalue(), "application/octet-stream")},
+                data={"name": "orders"}, headers=H(T["root"]))
+    assert up.status_code == 201, up.text
+    raw_id = up.json()["id"]
+    W = "/api/workspaces/other/autobi"
+    assert c.post(f"{W}/dashboards/raw-and-cleaned", json={"dataset_id": raw_id}, headers=H(T["carol"])).status_code in (403, 404)
+    r = c.post(f"{W}/dashboards/raw-and-cleaned", json={"dataset_id": raw_id}, headers=H(T["root"]))
+    assert r.status_code == 201, r.text
+    out = r.json()
+    assert out["created"] == ["raw", "cleaned"]
+    assert out["raw"]["name"] == "Orders: Raw data" and out["cleaned"]["name"] == "Orders: Cleaned data"
+    assert out["raw"]["stage"] == "raw" and out["cleaned"]["stage"] == "cleaned"
+    assert out["raw"]["dataset"]["id"] == raw_id and out["cleaned"]["dataset"]["version"] == 2
+    assert out["before"]["rows"] == dirty.height and out["after"]["rows"] == dirty.height - 60
+    assert out["before"]["missing_pct"] > out["after"]["missing_pct"] == 0
+    assert {s["step"] for s in out["report"]} >= {"drop_duplicates", "impute"}
+    # each dashboard knows what it shows and links to the other one
+    rawd = c.get(f"/api/autobi/dashboards/{out['raw']['id']}", headers=H(T["root"])).json()
+    cl = c.get(f"/api/autobi/dashboards/{out['cleaned']['id']}", headers=H(T["root"])).json()
+    assert rawd["data_stage"]["kind"] == "raw" and rawd["data_stage"]["counterpart"]["id"] == out["cleaned"]["id"]
+    assert rawd["data_stage"]["after"]["version"] == 2 and rawd["view"]["kpis"]
+    st = cl["data_stage"]
+    assert st["kind"] == "cleaned" and st["counterpart"]["id"] == out["raw"]["id"] and st["before"]["version"] == 1
+    assert "impute" in st["steps"] and st["added_columns"] == []          # no "was missing" flag columns on a dashboard
+    assert st["removed_columns"] == []                                     # ID columns stay: KPIs count them
+    assert [k["label"] for k in cl["view"]["kpis"]] == [k["label"] for k in rawd["view"]["kpis"]]
+    # asking again reuses the cleaned version and the dashboards; so does starting from the cleaned version
+    again = c.post(f"{W}/dashboards/raw-and-cleaned", json={"dataset_id": raw_id}, headers=H(T["root"])).json()
+    assert again["created"] == [] and again["raw"]["id"] == out["raw"]["id"] and again["report"] is None
+    from_clean = c.post(f"{W}/dashboards/raw-and-cleaned", json={"dataset_id": out["cleaned"]["dataset"]["id"]}, headers=H(T["root"])).json()
+    assert from_clean["cleaned"]["id"] == out["cleaned"]["id"] and from_clean["raw"]["id"] == out["raw"]["id"]
+    vers = c.get("/api/workspaces/other/datasets", headers=H(T["root"])).json()
+    assert sum(1 for x in vers if x.get("name") == "orders") <= 2

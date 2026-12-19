@@ -27,7 +27,7 @@ export type Person = { id?: string; name?: string; email?: string } | null;
 export type DashCard = { id: string; name: string; description?: string; folder?: string | null; tags: string[]; owner: Person;
   mine: boolean; access: "workspace" | "private"; shared_with: Person[]; starred: boolean; version: number; created_at: string;
   updated_at: string; auto_refresh_minutes?: number | null; last_refreshed_at?: string | null;
-  dataset: { id: string; name: string; version: number } | null; tiles: number; can_edit: boolean;
+  dataset: { id: string; name: string; version: number } | null; tiles: number; can_edit: boolean; stage?: "raw" | "cleaned" | "transformed" | null;
   preview: { kpis?: { label: string; display: string; change: number | null; good: boolean | null; spark: number[] }[];
     tiles?: { type: string; title: string; values: number[] }[]; period?: string } };
 

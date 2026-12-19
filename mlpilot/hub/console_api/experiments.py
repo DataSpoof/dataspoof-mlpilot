@@ -148,8 +148,9 @@ def add_experiment_routes(app, d):
         t = run.tags or {}
         data = []
         for ref in run.datasets or []:
-            if isinstance(ref, dict) and ref.get("id"):
-                ds = session.get(Dataset, ref["id"])
+            rid = ref.get("id") if isinstance(ref, dict) else ref if isinstance(ref, str) else None
+            if rid:
+                ds = session.get(Dataset, rid)
                 data.append({"name": ds.name, "version": ds.version, "fingerprint": ds.fingerprint, "rows": ds.rows} if ds else ref)
             else:
                 data.append(ref)

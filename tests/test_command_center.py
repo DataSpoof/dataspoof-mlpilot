@@ -285,3 +285,54 @@ def test_uploads_read_number_columns_with_gap_markers_as_numbers():
     assert df.schema["rate"] == pl.Float64 and df["rate"].null_count() == 1
     assert df["label"].to_list() == ["x", "y", "-"]                                          # real text keeps its "-"
     assert df.schema["dash"] == pl.String and df.schema["count"] == pl.Int64
+
+
+def test_dataset_journey_follows_the_data_end_to_end(cc):
+    client, T, H = cc
+    ds = _upload(client, H, T["alice"], _telco()).json()
+    j = client.get(f"/api/datasets/{ds['id']}/journey", headers=H(T["carol"])).json()
+    st = {s["key"]: s for s in j["stages"]}
+    assert j["project"] is None and j["dataset"]["name"] == ds["name"]
+    assert st["data"]["status"] == "done" and st["quality"]["status"] in ("done", "warning")
+    assert st["training"]["status"] == "none" and "AutoPilot" in st["training"]["next"]
+    # put it in a project (every version), which only data scientists can do
+    p = client.post("/api/workspaces/telco/projects", json={"name": "churn-programme"}, headers=H(T["alice"])).json()
+    assert client.put(f"/api/datasets/{ds['id']}/project", json={"project_id": p["id"]}, headers=H(T["carol"])).status_code == 403
+    assert client.put(f"/api/datasets/{ds['id']}/project", json={"project_id": p["id"]}, headers=H(T["alice"])).status_code == 200
+    # a run that fails, then one that succeeds
+    plan = client.post("/api/workspaces/telco/autopilot/plan", json={"text": "predict churn", "dataset_id": ds["id"],
+                                                                     "overrides": {**FAST, "deploy": "none"}}, headers=H(T["alice"])).json()
+    bad = {**plan["goal"], "min_metrics": {"roc_auc": 0.999}}
+    assert client.post("/api/workspaces/telco/autopilot/runs", json={"goal": bad, "dataset_id": ds["id"]}, headers=H(T["alice"])).json()["status"] == "failed"
+    good = client.post("/api/workspaces/telco/autopilot/runs", json={"goal": plan["goal"], "dataset_id": ds["id"]}, headers=H(T["alice"])).json()
+    assert good["status"] == "succeeded", good
+    j = client.get(f"/api/datasets/{ds['id']}/journey", headers=H(T["carol"])).json()
+    st = {s["key"]: s for s in j["stages"]}
+    assert j["project"]["name"] == "churn-programme"
+    assert st["training"]["status"] == "done" and st["training"]["count"] == 2      # one success is enough
+    failed = [e for e in j["events"] if e["stage"] == "training" and e["status"] == "failed"]
+    assert failed and "below the goal" in failed[0]["detail"]
+    assert st["models"]["status"] == "done" and any(e["title"].startswith("Model registered: ") and e["link"]["page"] == "model" for e in j["events"])
+    assert [e["at"] for e in j["events"]] == sorted(e["at"] for e in j["events"])          # one timeline, in order
+    # the model AutoPilot registered opens in the registry, with the dataset it was trained on in its lineage
+    name = next(e["link"]["id"] for e in j["events"] if e["link"] and e["link"]["page"] == "model")
+    reg = client.get("/api/workspaces/telco/console/models", params={"selected": name}, headers=H(T["carol"]))
+    assert reg.status_code == 200, reg.text
+    assert reg.json()["selected"]["lineage"][0] == {"kind": "dataset", "label": ds["name"]}
+
+
+def test_sample_workspaces_are_reported_apart(cc, tmp_path):
+    from sqlalchemy import select
+
+    from mlpilot.hub.app import bootstrap_admin
+    from mlpilot.hub.db import Workspace, init_db
+    client, T, H = cc
+    admin = bootstrap_admin(f"sqlite:///{tmp_path / 'hub.db'}", name="root")      # the platform admin sees every workspace
+    me = client.get("/api/me", headers=H(admin)).json()
+    assert me["sample_workspaces"] == []                           # nothing is sample data unless marked
+    Session = init_db(f"sqlite:///{tmp_path / 'hub.db'}")
+    with Session() as s:
+        s.scalar(select(Workspace).where(Workspace.name == "other")).sample = True
+        s.commit()
+    me = client.get("/api/me", headers=H(admin)).json()
+    assert me["sample_workspaces"] == ["other"] and "telco" in me["workspaces"]

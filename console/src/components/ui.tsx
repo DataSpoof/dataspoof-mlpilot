@@ -1,11 +1,11 @@
 import { type ReactNode, type ComponentType, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowDown, ArrowUp, ChevronRight, Loader2 } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, ChevronRight, Inbox, Loader2 } from "lucide-react";
 import { Cell, Pie, PieChart, ResponsiveContainer, Area, AreaChart } from "recharts";
 import { isNum } from "../lib/format";
 
 export const C = {
-  blue: "#2563eb", sky: "#38bdf8", purple: "#8b5cf6", violet: "#a855f7", green: "#22c55e", amber: "#f59e0b",
+  blue: "#4f6ef7", sky: "#38bdf8", purple: "#8b5cf6", violet: "#a855f7", green: "#22c55e", amber: "#f59e0b",
   orange: "#f97316", red: "#ef4444", pink: "#ec4899", teal: "#14b8a6", gray: "#cbd5e1", slate: "#94a3b8",
 };
 
@@ -16,10 +16,10 @@ export function Card({ title, action, children, className, bodyClass, subtitle }
   title?: ReactNode; action?: ReactNode; children: ReactNode; className?: string; bodyClass?: string; subtitle?: ReactNode;
 }) {
   return (
-    <section className={cx("min-w-0 rounded-xl border border-line bg-white shadow-card", className)}>
+    <section className={cx("min-w-0 rounded-2xl border border-line/90 bg-white shadow-card", className)}>
       {(title || action) && (
-        <header className="flex items-center justify-between gap-3 px-4 pt-3.5">
-          <h3 className="text-[15px] font-semibold text-ink-900">{title}{subtitle && <span className="ml-1.5 font-normal text-ink-500">{subtitle}</span>}</h3>
+        <header className="flex items-center justify-between gap-3 px-4 pt-4">
+          <h3 className="text-[15px] font-semibold tracking-[-0.01em] text-ink-900">{title}{subtitle && <span className="ml-1.5 font-normal text-ink-500">{subtitle}</span>}</h3>
           {action}
         </header>
       )}
@@ -32,22 +32,22 @@ export function PageHeader({ crumbs, title, subtitle, actions }: {
   crumbs?: { label: string; to?: string }[]; title: string; subtitle?: string; actions?: ReactNode;
 }) {
   return (
-    <div className="mb-4">
+    <div className="mb-5">
       {crumbs && crumbs.length > 0 && (
-        <nav className="mb-1.5 flex items-center gap-1.5 text-[13px]">
+        <nav className="mb-2 flex items-center gap-1.5 text-[13px]">
           {crumbs.map((c, i) => (
             <span key={i} className="flex items-center gap-1.5">
               {i > 0 && <ChevronRight className="h-3.5 w-3.5 text-ink-400" />}
-              {c.to ? <Link to={c.to} className="font-semibold text-brand-600 hover:underline">{c.label}</Link>
-                : <span className="text-ink-700">{c.label}</span>}
+              {c.to ? <Link to={c.to} className="font-medium text-brand-600 hover:text-brand-700">{c.label}</Link>
+                : <span className="text-ink-500">{c.label}</span>}
             </span>
           ))}
         </nav>
       )}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h1 className="text-[26px] font-bold tracking-tight text-ink-900">{title}</h1>
-          {subtitle && <p className="text-[14px] text-ink-700">{subtitle}</p>}
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-[28px] font-bold leading-tight tracking-[-0.025em] text-ink-900">{title}</h1>
+          {subtitle && <p className="mt-1 max-w-3xl text-[14px] text-ink-500">{subtitle}</p>}
         </div>
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
       </div>
@@ -60,8 +60,8 @@ export function Delta({ value, invert = false, suffix = "%", className }: { valu
   const up = value >= 0;
   const good = invert ? !up : up;
   return (
-    <span className={cx("inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] font-semibold",
-      good ? "bg-green-50 text-green-700" : "bg-red-50 text-red-600", className)}>
+    <span className={cx("tabular inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset",
+      good ? "bg-emerald-50 text-emerald-700 ring-emerald-600/15" : "bg-rose-50 text-rose-600 ring-rose-600/15", className)}>
       {up ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />}
       {Math.abs(value) >= 100 ? Math.round(Math.abs(value)) : Math.abs(value).toFixed(Math.abs(value) < 1 ? 2 : 1).replace(/\.0$/, "")}{suffix}
     </span>
@@ -69,27 +69,37 @@ export function Delta({ value, invert = false, suffix = "%", className }: { valu
 }
 
 type Tone = "blue" | "green" | "amber" | "red" | "purple" | "gray" | "sky" | "orange" | "pink";
+// KPI icon tiles: a small gradient with a matching soft shadow, so each figure has a colour of its own
 const TONE_BG: Record<Tone, string> = {
-  blue: "bg-blue-50 text-blue-600", green: "bg-green-50 text-green-600", amber: "bg-amber-50 text-amber-600",
-  red: "bg-red-50 text-red-600", purple: "bg-violet-50 text-violet-600", gray: "bg-slate-100 text-slate-500",
-  sky: "bg-sky-50 text-sky-600", orange: "bg-orange-50 text-orange-600", pink: "bg-pink-50 text-pink-600",
+  blue: "bg-gradient-to-br from-indigo-500 to-blue-500 text-white shadow-[0_6px_14px_-6px_rgba(79,110,247,.7)]",
+  green: "bg-gradient-to-br from-emerald-400 to-teal-500 text-white shadow-[0_6px_14px_-6px_rgba(16,185,129,.7)]",
+  amber: "bg-gradient-to-br from-amber-400 to-orange-400 text-white shadow-[0_6px_14px_-6px_rgba(245,158,11,.7)]",
+  red: "bg-gradient-to-br from-rose-500 to-red-500 text-white shadow-[0_6px_14px_-6px_rgba(239,68,68,.7)]",
+  purple: "bg-gradient-to-br from-violet-500 to-fuchsia-500 text-white shadow-[0_6px_14px_-6px_rgba(139,92,246,.7)]",
+  gray: "bg-gradient-to-br from-slate-400 to-slate-500 text-white shadow-[0_6px_14px_-6px_rgba(100,116,139,.6)]",
+  sky: "bg-gradient-to-br from-sky-400 to-cyan-500 text-white shadow-[0_6px_14px_-6px_rgba(14,165,233,.7)]",
+  orange: "bg-gradient-to-br from-orange-400 to-rose-400 text-white shadow-[0_6px_14px_-6px_rgba(249,115,22,.7)]",
+  pink: "bg-gradient-to-br from-pink-500 to-fuchsia-500 text-white shadow-[0_6px_14px_-6px_rgba(236,72,153,.7)]",
 };
 
 export function KpiCard({ icon: Icon, label, value, delta, invert, tone = "blue", extra, highlight }: {
   icon: ComponentType<{ className?: string }>; label: string; value: ReactNode; delta?: number | null; invert?: boolean;
   tone?: Tone; extra?: ReactNode; highlight?: "red" | "orange" | "amber";
 }) {
-  const hl = highlight === "red" ? "bg-red-50/70 border-red-100" : highlight === "orange" ? "bg-orange-50/70 border-orange-100"
-    : highlight === "amber" ? "bg-amber-50/60 border-amber-100" : "bg-white border-line";
+  const hl = highlight === "red" ? "bg-gradient-to-br from-rose-50 to-white border-rose-200/70" : highlight === "orange" ? "bg-gradient-to-br from-orange-50 to-white border-orange-200/70"
+    : highlight === "amber" ? "bg-gradient-to-br from-amber-50 to-white border-amber-200/70" : "bg-white border-line/90";
   return (
-    <div className={cx("flex min-w-0 items-center gap-2.5 rounded-xl border px-3 py-3 shadow-card", hl)}>
-      <div className={cx("grid h-9 w-9 shrink-0 place-items-center rounded-lg", TONE_BG[tone])}><Icon className="h-5 w-5" /></div>
-      <div className="min-w-0">
-        <div className="truncate text-[12.5px] font-medium text-ink-700" title={label}>{label}</div>
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-          <span className="text-[22px] font-bold leading-tight tracking-tight text-ink-900">{value}</span>
-          {delta !== undefined && <Delta value={delta} invert={invert} />}
-          {extra}
+    // a size container: in a narrow tile (8 across) the icon moves above the label, so words never break mid-way
+    <div className={cx("kpi lift min-w-0 rounded-2xl border px-3.5 py-3.5 shadow-card", hl)}>
+      <div className="kpi-body">
+        <div className={cx("kpi-icon grid h-10 w-10 shrink-0 place-items-center rounded-xl", TONE_BG[tone])}><Icon className="h-5 w-5" /></div>
+        <div className="min-w-0 max-w-full">
+          <div className="line-clamp-2 text-[12.5px] font-medium leading-[1.25] text-ink-500" title={label}>{label}</div>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span className="tabular whitespace-nowrap text-[23px] font-bold leading-tight tracking-[-0.02em] text-ink-900">{value}</span>
+            {delta !== undefined && <Delta value={delta} invert={invert} />}
+            {extra}
+          </div>
         </div>
       </div>
     </div>
@@ -105,12 +115,12 @@ export function KpiRow({ children, cols = 7 }: { children: ReactNode; cols?: num
 
 export function Badge({ tone = "gray", children, dot, className }: { tone?: Tone; children: ReactNode; dot?: boolean; className?: string }) {
   const map: Record<Tone, string> = {
-    blue: "bg-blue-50 text-blue-700", green: "bg-green-50 text-green-700", amber: "bg-amber-50 text-amber-700",
-    red: "bg-red-50 text-red-700", purple: "bg-violet-50 text-violet-700", gray: "bg-slate-100 text-slate-600",
-    sky: "bg-sky-50 text-sky-700", orange: "bg-orange-50 text-orange-700", pink: "bg-pink-50 text-pink-700",
+    blue: "bg-indigo-50 text-indigo-700 ring-indigo-600/15", green: "bg-emerald-50 text-emerald-700 ring-emerald-600/20", amber: "bg-amber-50 text-amber-800 ring-amber-600/20",
+    red: "bg-rose-50 text-rose-700 ring-rose-600/20", purple: "bg-violet-50 text-violet-700 ring-violet-600/15", gray: "bg-slate-50 text-slate-600 ring-slate-500/20",
+    sky: "bg-sky-50 text-sky-700 ring-sky-600/20", orange: "bg-orange-50 text-orange-700 ring-orange-600/20", pink: "bg-pink-50 text-pink-700 ring-pink-600/15",
   };
   return (
-    <span className={cx("inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-0.5 text-[12px] font-semibold", map[tone], className)}>
+    <span className={cx("inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-[12px] font-semibold ring-1 ring-inset", map[tone], className)}>
       {dot && <span className="h-1.5 w-1.5 rounded-full bg-current" />}{children}
     </span>
   );
@@ -156,15 +166,16 @@ export function Tabs({ tabs, active, onChange }: {
     return () => ro.disconnect();
   }, [tabs.length]);
   return (
-    <div ref={wrap} role="tablist" className="relative mb-4 flex gap-1 overflow-x-auto overflow-y-hidden border-b border-line">
+    <div ref={wrap} role="tablist" className="no-scrollbar relative mb-5 flex gap-1 overflow-x-auto overflow-y-hidden border-b border-line">
       {tabs.map((t) => (
         <button key={t.key} data-tab={t.key} role="tab" aria-selected={active === t.key} onClick={() => onChange(t.key)}
           className={cx("flex shrink-0 items-center gap-2 px-3.5 py-2.5 text-[14px] font-medium transition-colors",
-            active === t.key ? "text-brand-600" : "text-ink-700 hover:text-ink-900")}>
-          {t.icon && <t.icon className="h-4 w-4" />}{t.label}{t.count !== undefined && <span className="text-ink-500">({t.count})</span>}
+            active === t.key ? "text-brand-700" : "text-ink-500 hover:text-ink-900")}>
+          {t.icon && <t.icon className="h-4 w-4" />}{t.label}
+          {t.count !== undefined && <span className={cx("tabular rounded-full px-1.5 text-[11.5px] font-semibold", active === t.key ? "bg-brand-100 text-brand-700" : "bg-slate-100 text-ink-500")}>{t.count}</span>}
         </button>
       ))}
-      {ind && <span aria-hidden data-instant={ind.instant || undefined} className="tab-indicator pointer-events-none absolute bottom-0 left-0 h-0.5 w-px bg-brand-600"
+      {ind && <span aria-hidden data-instant={ind.instant || undefined} className="tab-indicator pointer-events-none absolute bottom-0 left-0 h-[2.5px] w-px rounded-full bg-gradient-to-r from-brand-500 to-violet-500"
         style={{ transform: `translateX(${ind.x}px) scaleX(${ind.w})` }} />}
     </div>
   );
@@ -172,9 +183,10 @@ export function Tabs({ tabs, active, onChange }: {
 
 export function Progress({ value, tone = "blue", className }: { value: number | null | undefined; tone?: "blue" | "green" | "red" | "amber" | "sky" | "purple"; className?: string }) {
   const v = Math.max(0, Math.min(100, (value ?? 0)));
-  const color = { blue: "bg-blue-600", green: "bg-green-500", red: "bg-red-500", amber: "bg-amber-400", sky: "bg-sky-400", purple: "bg-violet-500" }[tone];
+  const color = { blue: "bg-gradient-to-r from-indigo-500 to-blue-500", green: "bg-gradient-to-r from-emerald-400 to-teal-500", red: "bg-gradient-to-r from-rose-500 to-red-500",
+    amber: "bg-gradient-to-r from-amber-300 to-amber-500", sky: "bg-gradient-to-r from-sky-400 to-cyan-400", purple: "bg-gradient-to-r from-violet-500 to-fuchsia-500" }[tone];
   return (
-    <div role="progressbar" aria-valuenow={Math.round(v)} aria-valuemin={0} aria-valuemax={100} className={cx("h-2 w-full overflow-hidden rounded-full bg-slate-100", className)}>
+    <div role="progressbar" aria-valuenow={Math.round(v)} aria-valuemin={0} aria-valuemax={100} className={cx("h-2 w-full overflow-hidden rounded-full bg-ink-100", className)}>
       <div className={cx("progress-fill h-full rounded-full", color)} style={{ transform: `translateX(${v - 100}%)` }} />
     </div>
   );
@@ -245,11 +257,12 @@ export function InlineLegend({ items }: { items: { label: string; color: string 
 }
 
 export function Avatar({ name, initials, size = 28 }: { name?: string | null; initials?: string | null; size?: number }) {
-  const palette = ["#8b5cf6", "#2563eb", "#0ea5e9", "#ec4899", "#f97316", "#14b8a6", "#6366f1"];
+  const palette = ["linear-gradient(135deg,#8b5cf6,#d946ef)", "linear-gradient(135deg,#6366f1,#3b82f6)", "linear-gradient(135deg,#0ea5e9,#22d3ee)",
+    "linear-gradient(135deg,#ec4899,#f43f5e)", "linear-gradient(135deg,#f97316,#f59e0b)", "linear-gradient(135deg,#14b8a6,#10b981)", "linear-gradient(135deg,#4f46e5,#8b5cf6)"];
   const s = (name || initials || "?");
   const color = palette[[...s].reduce((a, c) => a + c.charCodeAt(0), 0) % palette.length];
   const ini = initials || s.split(/\s+/).map((p) => p[0]).join("").slice(0, 2).toUpperCase();
-  return <span className="inline-grid shrink-0 place-items-center rounded-full font-semibold text-white" style={{ width: size, height: size, background: color, fontSize: size * 0.38 }}>{ini}</span>;
+  return <span className="inline-grid shrink-0 place-items-center rounded-full font-semibold text-white shadow-sm ring-2 ring-white/10" style={{ width: size, height: size, background: color, fontSize: size * 0.38 }}>{ini}</span>;
 }
 
 export type Column<T> = { key: string; header: ReactNode; render?: (row: T) => ReactNode; align?: "left" | "right" | "center"; className?: string };
@@ -262,18 +275,20 @@ export function DataTable<T extends Record<string, any>>({ columns, rows, rowKey
     <div className="-mx-4 overflow-x-auto">
       <table className="w-full min-w-max text-[13px]">
         <thead>
-          <tr className="border-b border-line text-left text-[12.5px] font-semibold text-ink-700">
+          <tr className="border-b border-line bg-ink-50/70 text-left text-[11.5px] font-semibold uppercase tracking-[0.04em] text-ink-500">
             {checkbox && <th className="w-10 px-4 py-2"><input type="checkbox" className="h-3.5 w-3.5 rounded border-slate-300" aria-label="select all" /></th>}
-            {columns.map((c) => <th key={c.key} className={cx("px-3 py-2 first:pl-4 last:pr-4", c.align === "right" && "text-right", c.align === "center" && "text-center")}>{c.header}</th>)}
+            {columns.map((c) => <th key={c.key} className={cx("px-3 py-2.5 first:pl-4 last:pr-4", c.align === "right" && "text-right", c.align === "center" && "text-center")}>{c.header}</th>)}
           </tr>
         </thead>
         <tbody>
-          {rows.length === 0 && <tr><td colSpan={columns.length + (checkbox ? 1 : 0)} className="px-4 py-8 text-center text-ink-500">{empty}</td></tr>}
+          {rows.length === 0 && <tr><td colSpan={columns.length + (checkbox ? 1 : 0)} className="px-4 py-10 text-center text-ink-500">
+            <Inbox className="mx-auto mb-2 h-6 w-6 text-ink-300" />{empty}</td></tr>}
           {rows.map((r) => {
             const k = rowKey(r);
             return (
               <tr key={k} onClick={onRowClick ? () => onRowClick(r) : undefined}
-                className={cx("border-b border-line/70 last:border-0", onRowClick && "cursor-pointer hover:bg-slate-50", selected === k && "bg-brand-50/60")}>
+                className={cx("border-b border-line/60 transition-colors last:border-0", onRowClick && "cursor-pointer hover:bg-brand-50/40",
+                  selected === k && "bg-brand-50/70 shadow-[inset_3px_0_0_#6366f1]")}>
                 {checkbox && <td className="px-4"><input type="checkbox" readOnly checked={selected === k} className="h-3.5 w-3.5 rounded border-slate-300" aria-label="select row" /></td>}
                 {columns.map((c) => (
                   <td key={c.key} className={cx("px-3 first:pl-4 last:pr-4 text-ink-900", dense ? "py-1.5" : "py-2.5", c.align === "right" && "text-right", c.align === "center" && "text-center", c.className)}>
@@ -307,15 +322,15 @@ export function Sparkline({ a, b, width = 110, height = 26 }: { a?: number[] | n
 type BtnProps = { children: ReactNode; onClick?: () => void; variant?: "primary" | "secondary" | "danger" | "ghost" | "danger-solid"; icon?: ComponentType<{ className?: string }>; disabled?: boolean; loading?: boolean; className?: string; type?: "button" | "submit"; title?: string };
 export function Button({ children, onClick, variant = "secondary", icon: Icon, disabled, loading, className, type = "button", title }: BtnProps) {
   const v = {
-    primary: "bg-brand-600 text-white hover:bg-brand-700 border-brand-600",
-    secondary: "bg-white text-ink-900 hover:bg-slate-50 border-line",
-    danger: "bg-white text-red-600 hover:bg-red-50 border-red-300",
-    "danger-solid": "bg-red-500 text-white hover:bg-red-600 border-red-500",
+    primary: "border-brand-600 bg-gradient-to-b from-brand-500 to-brand-600 text-white shadow-[0_6px_16px_-6px_rgba(79,70,229,.65),inset_0_1px_0_rgba(255,255,255,.2)] hover:from-brand-500 hover:to-brand-700",
+    secondary: "bg-white text-ink-900 hover:bg-ink-50 hover:border-ink-300 border-line shadow-sm",
+    danger: "bg-white text-rose-600 hover:bg-rose-50 border-rose-300 shadow-sm",
+    "danger-solid": "bg-gradient-to-b from-rose-500 to-rose-600 text-white hover:to-rose-700 border-rose-600 shadow-[0_6px_16px_-6px_rgba(225,29,72,.6)]",
     ghost: "bg-transparent text-brand-600 hover:bg-brand-50 border-transparent",
   }[variant];
   return (
     <button type={type} title={title} onClick={onClick} disabled={disabled || loading}
-      className={cx("press inline-flex items-center justify-center gap-2 rounded-lg border px-3.5 py-2 text-[14px] font-semibold shadow-sm disabled:cursor-not-allowed disabled:opacity-60", v, className)}>
+      className={cx("press inline-flex items-center justify-center gap-2 rounded-xl border px-3.5 py-2 text-[14px] font-semibold disabled:cursor-not-allowed disabled:opacity-60", v, className)}>
       {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : Icon && <Icon className="h-4 w-4" />}{children}
     </button>
   );
@@ -325,7 +340,7 @@ export function Select({ value, onChange, options, label, className }: {
   value: string; onChange: (v: string) => void; options: { value: string; label: string }[]; label?: string; className?: string;
 }) {
   return (
-    <label className={cx("inline-flex items-center gap-1.5 rounded-lg border border-line bg-white px-2.5 py-1.5 text-[13px] text-ink-700 shadow-sm", className)}>
+    <label className={cx("inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-2.5 py-1.5 text-[13px] text-ink-500 shadow-sm transition-colors hover:border-ink-300 focus-within:border-brand-400 focus-within:ring-4 focus-within:ring-brand-500/10", className)}>
       {label && <span className="whitespace-nowrap">{label}</span>}
       <select value={value} onChange={(e) => onChange(e.target.value)} className="cursor-pointer bg-transparent font-medium text-ink-900 outline-none">
         {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -335,15 +350,30 @@ export function Select({ value, onChange, options, label, className }: {
 }
 
 export function Loading({ text = "Loading" }: { text?: string }) {
-  return <div className="flex items-center justify-center gap-2 py-16 text-ink-500"><Loader2 className="h-5 w-5 animate-spin" />{text}…</div>;
+  return (
+    <div role="status" className="flex flex-col items-center justify-center gap-3 py-20 text-[13.5px] text-ink-500">
+      <span className="grid h-11 w-11 place-items-center rounded-2xl bg-white shadow-card ring-1 ring-line"><Loader2 className="h-5 w-5 animate-spin text-brand-500" /></span>
+      {text}…
+    </div>
+  );
 }
 
 export function ErrorBox({ error }: { error: unknown }) {
-  return <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-[14px] text-red-700">{error instanceof Error ? error.message : String(error)}</div>;
+  return (
+    <div role="alert" className="flex items-start gap-3 rounded-2xl border border-rose-200 bg-gradient-to-br from-rose-50 to-white p-4 text-[14px] text-rose-800 shadow-card">
+      <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-500" />
+      <span className="min-w-0 break-words">{error instanceof Error ? error.message : String(error)}</span>
+    </div>
+  );
 }
 
 export function Empty({ children }: { children: ReactNode }) {
-  return <div className="grid place-items-center rounded-lg border border-dashed border-line py-8 text-center text-[13px] text-ink-500">{children}</div>;
+  return (
+    <div className="grid place-items-center gap-2 rounded-2xl border border-dashed border-ink-200 bg-gradient-to-b from-white to-ink-50/60 px-4 py-9 text-center text-[13px] text-ink-500">
+      <span className="grid h-10 w-10 place-items-center rounded-xl bg-brand-50 text-brand-500"><Inbox className="h-5 w-5" /></span>
+      <div>{children}</div>
+    </div>
+  );
 }
 
 export function KV({ rows }: { rows: [ReactNode, ReactNode, ComponentType<{ className?: string }>?][] }) {

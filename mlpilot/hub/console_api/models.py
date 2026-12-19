@@ -67,6 +67,19 @@ def publish_details(model, *, holdout=None, train_seconds: float | None = None, 
     return det
 
 
+def _dataset_name(session, ref) -> str | None:
+    """The dataset a run trained on, from its first dataset reference: a {"id", "name", ...} record, or (runs logged
+    by AutoPilot before 2.5) the bare dataset id."""
+    if isinstance(ref, dict):
+        if ref.get("name"):
+            return ref["name"]
+        ref = ref.get("id")
+    if isinstance(ref, str) and ref:
+        ds = session.get(Dataset, ref)
+        return ds.name if ds else None
+    return None
+
+
 def add_model_routes(app, d):
     db, current_user, workspace, authorize = d.db, d.current_user, d.workspace, d.authorize
 
@@ -142,7 +155,7 @@ def add_model_routes(app, d):
                         "throughput_per_min": round(req / (24 * 60)) if req else None, "uptime_pct": round(up, 2) if up else None,
                         "instances": (dep.config or {}).get("min_instances"), "autoscale": (dep.config or {}).get("autoscaling", False)}
         run = session.get(Run, mv.run_id) if mv.run_id else None
-        ds_name = det.get("training_dataset") or ((run.datasets or [{}])[0].get("name") if run and run.datasets else None)
+        ds_name = det.get("training_dataset") or _dataset_name(session, (run.datasets or [None])[0] if run else None)
         lineage = [{"kind": "dataset", "label": ds_name or "unknown"},
                    {"kind": "pipeline", "label": det.get("pipeline") or (run.name if run else "training")},
                    {"kind": "model", "label": f"v{mv.version}"},

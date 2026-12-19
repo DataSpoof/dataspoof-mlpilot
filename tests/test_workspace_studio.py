@@ -92,6 +92,9 @@ def test_sql_is_sandboxed_and_eda(live):
     assert next(x for x in e["columns"] if x["name"] == "segment")["kind"] == "categorical" and len(e["correlation"]) == len(e["numeric"])
     sc = c.get(f"/api/datasets/{ds['id']}/eda/scatter", params={"x": "age", "y": "amount", "color": "segment", "n": 100}).json()
     assert len(sc["points"]) == 100
+    # a dataset with one numeric column plots it against itself (the Explorer's default then)
+    same = c.get(f"/api/datasets/{ds['id']}/eda/scatter", params={"x": "amount", "y": "amount", "n": 50})
+    assert same.status_code == 200 and all(p[0] == p[1] for p in same.json()["points"])
     g = c.get(f"/api/datasets/{ds['id']}/eda/groupby", params={"by": "segment", "value": "amount", "agg": "mean"}).json()
     assert len(g["groups"]) == 3
     assert c.get(f"/api/datasets/{ds['id']}/download").content[:4] == b"PAR1"

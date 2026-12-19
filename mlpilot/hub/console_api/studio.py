@@ -430,7 +430,8 @@ def add_studio_routes(app, d):
         for c in (x, y, color):
             if c and c not in df.columns:
                 raise AuthError(422, f"No column {c!r}")
-        cols = [x, y] + ([color] if color else [])
+        # aliased, so the same column can sit on both axes (or colour them)
+        cols = [pl.col(x).alias("x"), pl.col(y).alias("y")] + ([pl.col(color).alias("color")] if color else [])
         sub = df.select(cols).drop_nulls()
         if sub.height > n:
             sub = sub.sample(min(max(n, 10), 20_000), seed=0)

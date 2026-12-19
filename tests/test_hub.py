@@ -85,6 +85,34 @@ def test_auth_rbac_and_tokens(hub):
     assert "MLPilot" in console and "<script" in console
 
 
+def test_sqlite_reads_dont_queue_behind_writes(hub):
+    """Page loads are reads: the token's last use is written at most once a minute, and the file database runs
+    in write-ahead-log mode with a long busy timeout, so a long background write can't fail them."""
+    from sqlalchemy import select, text
+
+    from mlpilot.hub.db import ApiToken, init_db
+    client, T, H, url = hub
+    Session = init_db(url)
+    with Session() as s:
+        assert s.execute(text("PRAGMA journal_mode")).scalar().lower() == "wal"
+    assert client.get("/api/me", headers=H(T["alice"])).status_code == 200
+    with Session() as s:
+        first = {r.id: r.last_used_at for r in s.scalars(select(ApiToken))}
+    for _ in range(3):
+        assert client.get("/api/me", headers=H(T["alice"])).status_code == 200
+    with Session() as s:
+        assert {r.id: r.last_used_at for r in s.scalars(select(ApiToken))} == first      # no write per request
+        # an hour later, the next request records the use again
+        for r in s.scalars(select(ApiToken)):
+            if r.last_used_at is not None:
+                r.last_used_at = r.last_used_at - dt.timedelta(hours=1)
+        s.commit()
+        old = {r.id: r.last_used_at for r in s.scalars(select(ApiToken))}
+    client.get("/api/me", headers=H(T["alice"]))
+    with Session() as s:
+        assert {r.id: r.last_used_at for r in s.scalars(select(ApiToken))} != old
+
+
 def test_runs(hub):
     client, t, H, _ = hub
     run = client.post("/api/workspaces/churn/runs", json={"experiment": "weekly", "name": "r1", "params": {"a": 1}},

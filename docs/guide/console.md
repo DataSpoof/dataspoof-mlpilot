@@ -33,7 +33,8 @@ mlpilot hub demo                    # about 90 seconds
 | Workspace | Notebooks, SQL Editor, Python Console, Data Explorer, Experiments ([guide](workspace.md)) |
 | Models | Model Registry: summary, ROC, feature importance, lineage, deployment status, predictions, versions. Model Compare: up to 5 models, metrics, ROC curves, resources, cost. Model Serving. |
 | Deployments | Overview, Deploy Model (a 4-step wizard with real pre-deployment checks), Deployment Registry, Release & Rollback, A/B Testing, Batch Jobs |
-| Intelligent Execution | Plan from a goal (quality threshold, budget, time limit): candidate plans with predicted quality, time, cost and memory, run one as a job, predicted against actual ([guide](compute-intelligence.md)) |
+| Intelligent Execution | Plan from a goal (quality threshold, budget, time limit): candidate plans with predicted quality, time, cost and memory, run one as a job, predicted against actual. Allocate compute: spend a budget where it pays, decision by decision ([guide](compute-intelligence.md)) |
+| Dataset journey | **Datasets → Journey** (`GET /api/datasets/{id}/journey`): a dataset's project and everything that happened after it arrived, across its versions. The stages are data, quality, analysis, training, models, deployment and monitoring, each with a status and the next step to take. The timeline lists every upload, quality check, dashboard, report, AutoPilot or AutoML run, training job, goal plan, allocation, registered model, deployment and incident, with who did it and why it failed. You can put a dataset in a project there (`PUT /api/datasets/{id}/project`), or choose its project when you upload it. |
 | Monitoring | Model Monitoring (with business value and a retraining advisor), Data Monitoring, Drift Detection, Alerts & Incidents |
 | Compute | Compute Overview; ZeroGPU (plan and train on data larger than RAM under a memory budget, with a budget explorer; [guide](zerogpu.md)); Clusters (with their workers) (utilization, events, autoscaling, scale / stop / restart); Jobs (filters, trends, a detail panel with logs, artifacts, live utilization and training curves; submit deep-learning training or batch scoring); Scheduling (cron and one-time schedules, a run calendar, SLA health); Images & Environments (container images, scans, pinned Python environments, generated Dockerfiles); Cost & Usage (spend by project, user, experiment, cluster and job type; idle and over-sized clusters) |
 | Governance | Overview (health score, compliance trend, AI risk, violations, model lifecycle, a regulatory self-assessment, access, lineage, audit activity), Access Control, Policies, Compliance, Model Governance (approvals), Risk & Bias, Audit Log, Lineage |
@@ -45,6 +46,10 @@ mlpilot hub demo                    # about 90 seconds
 * **Ctrl K** (**⌘ K** on a Mac), or the search box in the header, opens the command palette. Type to jump to any
   page, or two letters or more to search datasets, projects, models, deployments and jobs. Use ↑ ↓ to move, Enter
   to open and Esc to close. Actions (refresh all data, settings, sign out) are there too.
+* **Your work and sample data are kept apart.** The workspace menu (your name, top right) lists your workspaces
+  first and sample data apart, labelled *sample*. The console opens one of your own workspaces, never a sample
+  one, unless you switch to it yourself. Inside a sample workspace, a banner says so, with a button back to your
+  own. `mlpilot hub demo` puts its data in a sample workspace (`demo`) and creates an empty `my-workspace` for you.
 * Below 1024 px the sidebar becomes a drawer behind the menu button, and the search icon opens the palette.
 * Motion is short and functional. Anything you trigger finishes within 250 ms, and the palette and page changes
   don't animate at all. With the operating system's *reduce motion* setting on, movement is replaced by fades.

@@ -2,9 +2,12 @@ import { Area, AreaChart, Bar, BarChart, CartesianGrid, ComposedChart, Line, Lin
   ReferenceLine } from "recharts";
 import { C } from "./ui";
 
-const axis = { stroke: "#94a3b8", fontSize: 11.5, tickLine: false, axisLine: false } as const;
-const grid = <CartesianGrid stroke="#eef2f7" vertical={false} />;
-const tip = { contentStyle: { borderRadius: 8, border: "1px solid #e6eaf2", fontSize: 12, padding: "6px 10px" }, labelStyle: { fontWeight: 600 } };
+const axis = { stroke: "#9a9db3", fontSize: 11.5, tickLine: false, axisLine: false } as const;
+const grid = <CartesianGrid stroke="#eef0f6" strokeDasharray="3 4" vertical={false} />;
+const tip = {
+  contentStyle: { borderRadius: 12, border: "1px solid #e6e8f2", fontSize: 12, padding: "8px 12px", boxShadow: "0 12px 28px -10px rgba(15,17,38,.25)" },
+  labelStyle: { fontWeight: 600, color: "#0f1126", marginBottom: 2 },
+};
 
 export type Series = { key: string; label: string; color: string; dashed?: boolean };
 
@@ -54,7 +57,7 @@ export function StackedBars({ labels, series, data, height = 200, yFormat, stack
           {grid}
           <XAxis dataKey="x" {...axis} />
           <YAxis {...axis} width={44} tickFormatter={yFormat} />
-          <Tooltip {...tip} cursor={{ fill: "#f1f5f9" }} formatter={(v: any) => (typeof v === "number" ? (yFormat ? yFormat(v) : v.toLocaleString()) : v)} />
+          <Tooltip {...tip} cursor={{ fill: "#f0f1f7" }} formatter={(v: any) => (typeof v === "number" ? (yFormat ? yFormat(v) : v.toLocaleString()) : v)} />
           {series.map((s, i) => (
             <Bar key={s.key} dataKey={s.key} name={s.label} stackId={stacked ? "a" : undefined} fill={s.color} isAnimationActive={false}
               radius={stacked ? (i === series.length - 1 ? [3, 3, 0, 0] : [0, 0, 0, 0]) : [3, 3, 0, 0]} />

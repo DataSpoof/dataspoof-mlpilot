@@ -17,13 +17,69 @@
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
-html, body { background: #0b1634; }
-body { font-family: Inter, system-ui, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; color: #0f172a; }
+html, body { background: #080a1c; }
+body {
+  font-family: Inter, system-ui, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; color: #0f1126;
+  font-feature-settings: "cv11", "ss01", "ss03"; /* Inter's open digits and single-storey a: calmer at small sizes */
+}
+.tabular { font-variant-numeric: tabular-nums; }
 .recharts-wrapper { font-family: inherit; }
 .recharts-tooltip-wrapper { outline: none; }
 ::-webkit-scrollbar { width: 9px; height: 9px; }
-::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
-aside::-webkit-scrollbar-thumb { background: #1c2e60; }
+::-webkit-scrollbar-thumb { background: #cfd2e2; border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: #b4b8cf; }
+aside::-webkit-scrollbar-thumb { background: #262a5c; }
+::selection { background: rgba(99, 102, 241, 0.2); }
+
+/* Keyboard focus is always visible, in the accent colour; mouse clicks don't draw it. */
+:focus-visible { outline: 2px solid #6366f1; outline-offset: 2px; border-radius: 6px; }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline: none; }
+
+/* The work area: a quiet canvas with two faint washes of the accent at the top, so it isn't a flat grey sheet. */
+.canvas-bg {
+  background:
+    radial-gradient(900px 320px at 0% -60px, rgba(99, 102, 241, 0.07), transparent 70%),
+    radial-gradient(800px 300px at 100% -80px, rgba(168, 85, 247, 0.06), transparent 70%),
+    #f6f7fb;
+}
+
+/* The shell's own surfaces. */
+.shell-header { background: linear-gradient(180deg, #0a0c22 0%, #080a1c 100%); }
+.shell-header::after {
+  content: ""; position: absolute; inset: auto 0 0 0; height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(129, 140, 248, 0.35) 30%, rgba(192, 132, 252, 0.35) 70%, transparent);
+}
+.shell-side { background: linear-gradient(180deg, #0d1026 0%, #0b0d22 100%); }
+.nav-active {
+  background: linear-gradient(90deg, rgba(99, 102, 241, 0.95), rgba(139, 92, 246, 0.9));
+  box-shadow: 0 6px 18px -8px rgba(99, 102, 241, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+.text-gradient {
+  background: linear-gradient(90deg, #4f46e5, #8b5cf6 60%, #a855f7); -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+
+/* Cards you can click lift a little on hover; plain cards stay still. */
+.lift { transition: box-shadow 200ms var(--ease-out), transform 200ms var(--ease-out), border-color 200ms var(--ease-out); }
+@media (hover: hover) {
+  .lift:hover { transform: translateY(-2px); box-shadow: 0 2px 4px rgba(15,17,38,.04), 0 14px 32px -10px rgba(79,70,229,.22); border-color: #d6d9f0; }
+}
+
+/* KPI tiles: side by side when there's room, stacked (icon above the label) when a row holds many. */
+.kpi { container-type: inline-size; }
+.kpi-body { display: flex; align-items: center; gap: 0.75rem; }
+@container (max-width: 196px) {
+  .kpi-body { flex-direction: column; align-items: flex-start; gap: 0.55rem; }
+  .kpi-icon { height: 2rem; width: 2rem; border-radius: 0.6rem; }
+  .kpi-icon svg { height: 1rem; width: 1rem; }
+}
+
+/* Loading placeholders shimmer gently. */
+.shimmer {
+  background: linear-gradient(90deg, #eef0f7 0%, #f7f8fc 40%, #eef0f7 80%); background-size: 200% 100%;
+  animation: shimmer 1.4s linear infinite;
+}
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 .no-scrollbar { scrollbar-width: none; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
 
@@ -86,5 +142,20 @@ kbd.key {
     .toast, .drawer { transform: none; }
   }
   .toast[data-leaving], [data-leaving] .drawer { transform: none; }
-  .tab-indicator, .progress-fill, .chevron { transition: none; }
+  .tab-indicator, .progress-fill, .chevron, .lift { transition: none; }
+  .lift:hover { transform: none; }
+  .shimmer { animation: none; }
 }
+
+/* Python syntax colours in notebook cells */
+.code-hl .tok-kw { color: #7c3aed; font-weight: 500; }
+.code-hl .tok-str { color: #0f766e; }
+.code-hl .tok-com { color: #94a3b8; font-style: italic; }
+.code-hl .tok-num { color: #c2410c; }
+.code-hl .tok-fn { color: #2563eb; font-weight: 500; }
+.code-hl .tok-bi { color: #0369a1; }
+.code-hl .tok-call { color: #1d4ed8; }
+.code-hl .tok-dec { color: #a21caf; }
+
+.kbd { display: inline-block; min-width: 1.35em; padding: 0 .35em; border: 1px solid #e2e5ef; border-bottom-width: 2px; border-radius: .35rem;
+  background: #fff; font: 500 11px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; color: #334155; text-align: center; }

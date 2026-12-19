@@ -56,6 +56,8 @@ class Workspace(Base):
     require_approval: Mapped[bool] = mapped_column(Boolean, default=True)      # four-eyes for production
     # promotion gates checked server-side, e.g. {"min_metrics": {"test_roc_auc": 0.8}, "require_signed": true}
     policy: Mapped[dict] = mapped_column(JSON, default=dict)
+    # sample data (the demo): never opened by default, listed apart and labelled in the console
+    sample: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -666,17 +668,25 @@ class BIReport(Base):
 def make_engine(url: str):
     kwargs: dict = {"pool_pre_ping": True}
     if url.startswith("sqlite"):
-        kwargs = {"connect_args": {"check_same_thread": False}}
+        # wait up to 30 s for a writer instead of failing after the default 5 s
+        kwargs = {"connect_args": {"check_same_thread": False, "timeout": 30}}
     engine = create_engine(url, **kwargs)
     if url.startswith("sqlite"):
+        file_db = ":memory:" not in url and url.rstrip("/") not in ("sqlite:", "sqlite://")
+
         @event.listens_for(engine, "connect")
-        def _fk(conn, _):                      # enforce foreign keys in SQLite too
-            conn.execute("PRAGMA foreign_keys=ON")
+        def _pragmas(conn, _):
+            conn.execute("PRAGMA foreign_keys=ON")         # enforce foreign keys in SQLite too
+            if file_db:
+                # write-ahead log: reads no longer wait for a writer (the console reads in parallel while
+                # background jobs write), and commits are cheaper
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("PRAGMA synchronous=NORMAL")
     return engine
 
 
 _ADDED_COLUMNS = {   # columns added after 2.2: created in place on existing databases
-    "workspaces": {"org_id": "VARCHAR(32)"},
+    "workspaces": {"org_id": "VARCHAR(32)", "sample": "BOOLEAN"},
     "users": {"org_id": "VARCHAR(32)"},
     "model_versions": {"artifact_bytes": "INTEGER", "risk": "VARCHAR(10)", "details": "JSON"},
     "datasets": {"zone": "VARCHAR(10)", "format": "VARCHAR(20)", "external": "BOOLEAN", "status": "VARCHAR(20)",

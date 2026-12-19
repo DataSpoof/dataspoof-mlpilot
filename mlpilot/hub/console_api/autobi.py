@@ -99,6 +99,47 @@ class DashboardIn(BaseModel):
     access: str = Field(default="workspace", pattern="^(workspace|private)$")
 
 
+class RawCleanIn(BaseModel):
+    dataset_id: str
+    name: str | None = Field(default=None, max_length=120)
+    folder: str | None = Field(default=None, max_length=100)
+    access: str = Field(default="workspace", pattern="^(workspace|private)$")
+
+
+def dashboard_cleaning_steps() -> list[dict]:
+    """The default cleaning pipeline, kept readable for a dashboard: no "was missing" flag columns, and ID columns
+    and near-duplicate measures stay (a model doesn't need them, but "Customers" and "Orders" are counts of IDs)."""
+    from mlpilot.cleaners import DEFAULT_CLEANING_STEPS
+    out = []
+    for name, params in DEFAULT_CLEANING_STEPS:
+        if name == "drop_collinear":
+            continue
+        params = {**params, **({"add_indicators": False} if name == "impute" else {}),
+                  **({"drop_id_like": False} if name == "drop_columns" else {})}
+        out.append({"step": name, "params": params})
+    return out
+
+
+def pretty_name(name: str) -> str:
+    """"transactions_raw" -> "Transactions Raw" (words already capitalised, like "KPI", stay as they are)."""
+    import re
+    words = [w for w in re.split(r"[_\-\s]+", name) if w]
+    return " ".join(w[:1].upper() + w[1:] for w in words) or name
+
+
+def _cleaning_names() -> set[str]:
+    from mlpilot.cleaners import DEFAULT_CLEANING_STEPS
+    return {n for n, _ in DEFAULT_CLEANING_STEPS}
+
+
+def data_stage(ds: Dataset) -> str:
+    """raw: as uploaded. cleaned: derived by cleaning steps. transformed: derived by other steps."""
+    steps = {s.get("step") for s in (ds.transform or []) if isinstance(s, dict)}
+    if not ds.parent_id or not steps:
+        return "raw"
+    return "cleaned" if steps & _cleaning_names() else "transformed"
+
+
 class DashboardPatch(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=150)
     description: str | None = Field(default=None, max_length=2000)
@@ -366,7 +407,45 @@ def add_autobi_routes(app, d):
                 "auto_refresh_minutes": dash.auto_refresh_minutes, "last_refreshed_at": iso(dash.last_refreshed_at),
                 "dataset": {"id": ds.id, "name": ds.name, "version": ds.version} if ds else None,
                 "preview": dash.snapshot or {}, "tiles": len((dash.spec or {}).get("tiles", [])),
-                "can_edit": can_edit(dash, user, role)}
+                "stage": card_stage(dash, ds), "can_edit": can_edit(dash, user, role)}
+
+    def card_stage(dash: BIDashboard, ds: Dataset | None) -> str | None:
+        """The label on a dashboard card: cleaned/transformed data always; "raw" only for the raw half of a pair."""
+        kind = data_stage(ds) if ds else None
+        return kind if kind != "raw" else ("raw" if "raw data" in (dash.tags or []) else None)
+
+    def facts(x: Dataset) -> dict:
+        p = x.profile or {}
+        return {"id": x.id, "name": x.name, "version": x.version, "rows": x.rows, "columns": x.columns,
+                "quality": x.quality_score, "grade": (x.quality or {}).get("grade"),
+                "missing_pct": p.get("missing_pct"), "duplicates": p.get("duplicate_rows")}
+
+    def stage_info(session, dash: BIDashboard, user: User, role: str) -> dict | None:
+        """Which data the dashboard shows (raw or cleaned), what cleaning changed, and the matching dashboard."""
+        ds = session.get(Dataset, dash.dataset_id)
+        if ds is None:
+            return None
+        kind = data_stage(ds)
+        out: dict = {"kind": kind, "data": facts(ds)}
+        if kind != "raw":
+            par = session.get(Dataset, ds.parent_id)
+            others, want = ([par.id] if par else []), "raw data"
+            if par:
+                out["before"] = facts(par)
+                out["steps"] = [s.get("step") for s in ds.transform or [] if isinstance(s, dict)]
+                out["removed_columns"] = [c for c in (par.schema or {}) if c not in (ds.schema or {})]
+                out["added_columns"] = [c for c in (ds.schema or {}) if c not in (par.schema or {})]
+        else:
+            kids = [k for k in session.scalars(select(Dataset).where(Dataset.parent_id == ds.id)) if data_stage(k) == "cleaned"]
+            others, want = [k.id for k in kids], "cleaned data"
+            if kids:
+                out["after"] = facts(max(kids, key=lambda k: k.version))
+        if others:
+            rows = [x for x in session.scalars(select(BIDashboard).where(BIDashboard.dataset_id.in_(others))) if visible(x, user, role)]
+            rows.sort(key=lambda x: (want in (x.tags or []), aware(x.updated_at)), reverse=True)
+            if rows:
+                out["counterpart"] = {"id": rows[0].id, "name": rows[0].name, "stage": "raw" if kind != "raw" else "cleaned"}
+        return out
 
     def validated_spec(spec: dict, m) -> dict:
         try:
@@ -466,6 +545,70 @@ def add_autobi_routes(app, d):
         session.commit()
         return card(session, row, user, "data_scientist")
 
+    @app.post("/api/workspaces/{ws_name}/autobi/dashboards/raw-and-cleaned", status_code=201)
+    def bi_raw_and_cleaned(ws_name: str, body: RawCleanIn, user: User = Depends(current_user), session=Depends(db)):
+        """Clean a dataset with the default pipeline and build two dashboards: one on the raw data, one on the cleaned data.
+
+        Given a cleaned version, it uses that and its raw parent. A cleaning run already saved for the raw version is
+        reused, and so are dashboards already built this way for the pair.
+        """
+        ws = workspace(session, ws_name)
+        role = authorize(session, user, ws, "data_scientist") or role_in(session, user, ws)
+        src = ds_row(session, ws, body.dataset_id)
+        report = None
+        if data_stage(src) == "cleaned" and src.parent_id:
+            raw, clean = ds_row(session, ws, src.parent_id), src
+        else:
+            raw = src
+            tag = f"autoclean:{raw.name}:v{raw.version}"
+            clean = session.scalar(select(Dataset).where(Dataset.workspace_id == ws.id, Dataset.parent_id == raw.id,
+                                                         Dataset.source == tag).order_by(Dataset.version.desc()))
+            if clean is None:
+                from mlpilot.core import Pipeline
+                _, df_raw, _ = data(session, ws, raw.id)
+                steps = dashboard_cleaning_steps()
+                try:
+                    pipe = Pipeline(steps, verbose=False)
+                    out = pipe.fit_transform(df_raw)
+                except Exception as exc:
+                    raise AuthError(422, f"Cleaning failed: {type(exc).__name__}: {exc}"[:500]) from None
+                report = [{k: r.get(k) for k in ("step", "rows_in", "rows_out", "nulls_in", "nulls_out", "added", "removed")}
+                          for r in (pipe.report_.to_dict().get("steps", []) if pipe.report_ else [])]
+                clean = d.save_dataset(session, ws, user, out, raw.name, source=tag, project_id=raw.project_id,
+                                       parent=raw, transform=steps)
+                audit(session, who(user), "dataset.cleaned", workspace=ws.name, target=f"{clean.name}:v{clean.version}",
+                      details={"from": f"{raw.name}:v{raw.version}", "steps": [x["step"] for x in steps]})
+        base = (body.name or "").strip() or pretty_name(raw.name)
+        made, created = {}, []
+        for kind, ds in (("raw", raw), ("cleaned", clean)):
+            tagname = f"{kind} data"
+            have = [x for x in session.scalars(select(BIDashboard).where(BIDashboard.dataset_id == ds.id))
+                    if tagname in (x.tags or []) and visible(x, user, role)]
+            if have:
+                made[kind] = max(have, key=lambda x: aware(x.updated_at))
+                continue
+            _, df, m = data(session, ws, ds.id)
+            title = f"{base}: {'Raw' if kind == 'raw' else 'Cleaned'} data"
+            dash, _ = bi.auto_dashboard(df, model=m, name=title)
+            spec = dash.to_dict()
+            desc = (f"The data as uploaded ({ds.name} v{ds.version}): {ds.rows:,} rows, {ds.columns} columns, before any cleaning."
+                    if kind == "raw" else
+                    f"The data after automated cleaning ({ds.name} v{ds.version}, from v{raw.version}): {ds.rows:,} rows, "
+                    f"{ds.columns} columns. Missing values filled, duplicates removed, text and numbers repaired, extreme outliers capped.")
+            row = BIDashboard(workspace_id=ws.id, dataset_id=ds.id, name=title[:150], description=desc, folder=body.folder or None,
+                              tags=[tagname], spec={**spec, "name": title[:150], "description": desc}, owner_id=user.id, access=body.access)
+            view = bi.render(bi.Dashboard.from_dict(row.spec), df, m, with_insights=False)
+            row.snapshot, row.last_refreshed_at = snapshot(view), utcnow()
+            session.add(row)
+            session.flush()
+            audit(session, who(user), "autobi.dashboard.created", workspace=ws.name, target=row.name,
+                  details={"id": row.id, "dataset": f"{ds.name}:v{ds.version}", "tiles": len(spec["tiles"]), "generated": True, "stage": kind})
+            made[kind] = row
+            created.append(kind)
+        session.commit()
+        return {"raw": card(session, made["raw"], user, role), "cleaned": card(session, made["cleaned"], user, role),
+                "created": created, "before": facts(raw), "after": facts(clean), "report": report}
+
     @app.get("/api/autobi/dashboards/{dash_id}")
     def bi_dashboard(dash_id: str, user: User = Depends(current_user), session=Depends(db)):
         dash, ws, role = get_dash(session, dash_id, user)
@@ -475,6 +618,7 @@ def add_autobi_routes(app, d):
         except (QueryError, KeyError, ValueError) as exc:
             view = {"error": str(exc)}
         return {**card(session, dash, user, role), "spec": dash.spec, "view": view, "fields": m.describe(),
+                "data_stage": stage_info(session, dash, user, role),
                 "kpis": [k.__dict__ for k in m.kpis], "currency": m.currency}
 
     @app.post("/api/autobi/dashboards/{dash_id}/view")

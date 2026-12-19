@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { CalendarDays, CheckCircle2, Clock, FileText, FlaskConical, GitBranch, Info, Layers, MoreHorizontal, Plus, RotateCcw, Rocket,
+import { CalendarDays, CheckCircle2, Clock, FileText, FlaskConical, GitBranch, Info, Layers, Plus, RotateCcw, Rocket,
   Settings2, ShieldCheck, TrendingUp, User, BarChart3, Gauge, Filter } from "lucide-react";
 import { useConsole, useAction, api } from "../lib/api";
 import { algo, dateTime, duration, dayLabel, metric, num, title as tt } from "../lib/format";
 import { AreaLines } from "../components/charts";
 import { Badge, Button, C, Card, DataTable, ErrorBox, KpiCard, KpiRow, Loading, PageHeader, StatusBadge, Tabs, cx, Empty, InlineLegend } from "../components/ui";
-import { Toast } from "../components/controls";
+import { RowMenu, Toast } from "../components/controls";
 import { ModelIcon, envBadge, useDeploymentAction } from "../components/deploy";
 
 export default function Releases() {
@@ -61,7 +61,9 @@ export default function Releases() {
               <ModelIcon className="h-9 w-9" /><div className="min-w-0 flex-1"><div className="flex items-center gap-2 text-[20px] font-bold">{d.selected}<StatusBadge status={cur.environment} dot /></div>
                 <div className="text-[13px] text-ink-700">{algo(cur.algorithm)} (v{cur.version}) | Deployed: {dateTime(cur.released_at)}</div></div>
               <Button variant="primary" icon={Plus} disabled={!versionsBehind.length} onClick={() => update.mutate({ id: cur.id, action: "update", version: versionsBehind[0].version }, { onSuccess: () => setToast(`Released v${versionsBehind[0].version}`), onError: (e: any) => setToast(e.message) })}>Create Release</Button>
-              <Button icon={CalendarDays}>Schedule Release</Button><Button className="!px-2.5" icon={MoreHorizontal}>{""}</Button>
+              <Button icon={CalendarDays} onClick={() => setTab("traffic")}>Plan rollout</Button>
+              <RowMenu button label={`More actions for ${d.selected}`} items={[{ label: "Release history", onClick: () => setTab("history") },
+                { label: "Roll back", onClick: () => setTab("rollback") }, { label: "Approvals", onClick: () => setTab("approval") }, { label: "Release settings", onClick: () => setTab("settings") }]} />
             </div>
             <Tabs active={tab} onChange={setTab} tabs={[{ key: "overview", label: "Release Overview", icon: Gauge }, { key: "history", label: "Release History", icon: Clock },
               { key: "rollback", label: "Rollback", icon: RotateCcw }, { key: "traffic", label: "Traffic & Rollout", icon: TrendingUp }, { key: "comparison", label: "Comparison", icon: BarChart3 },

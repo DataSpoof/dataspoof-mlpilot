@@ -1,14 +1,14 @@
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Activity, AlertCircle, BarChart3, CheckCircle2, Clock, Code2, Copy, Cpu, FileText, FlaskConical, Gauge, GitBranch, Globe, Layers,
-  LineChart, MemoryStick, MoreHorizontal, Network, Pause, Play, Power, RotateCcw, Rocket, Server, Settings2, Target, Trash2, TrendingDown,
+  LineChart, MemoryStick, Network, Pause, Play, Power, RotateCcw, Rocket, Server, Settings2, Target, Trash2, TrendingDown,
   TrendingUp, Upload, Wallet, Zap, Filter } from "lucide-react";
 import { useConsole } from "../lib/api";
 import { algo, compact, date, dateTime, hourLabel, metric, num, title as tt, usd } from "../lib/format";
 import { DualLines } from "../components/charts";
 import { Badge, Button, C, Card, DataTable, ErrorBox, KpiCard, KpiRow, KV, Loading, PageHeader, Progress, Ring, StatusBadge, Tabs,
   InlineLegend, Empty } from "../components/ui";
-import { Toast } from "../components/controls";
+import { RowMenu, Toast } from "../components/controls";
 import { DeploymentList, EndpointBox, ModelIcon, useDeploymentAction } from "../components/deploy";
 
 /** KPI row shared by Deployments, Registry and Serving. */
@@ -45,7 +45,10 @@ export function DeploymentDetail({ s, variant = "deployments", onToast }: { s: a
           <div className="flex items-center gap-2 text-[21px] font-bold">{s.name}<StatusBadge status={s.status} /></div>
           <div className="text-[13px] text-ink-700">{s.project && <>Project: {s.project} | </>}Model: {algo(s.algorithm)} (v{s.version}) | Environment: {tt(s.environment)} | Deployed: {dateTime(s.created_at)}</div>
         </div>
-        <Button className="!px-2.5" icon={MoreHorizontal}>{""}</Button>
+        <RowMenu button label={`More actions for ${s.name}`} items={[
+          { label: "Copy endpoint URL", onClick: () => { navigator.clipboard?.writeText(s.endpoint || ""); onToast("Endpoint copied"); }, disabled: !s.endpoint },
+          { label: "View logs", onClick: () => setTab("logs") }, { label: "Scaling", onClick: () => setTab("scaling") },
+          { label: "Version history", onClick: () => setTab("versions") }]} />
         <Button icon={Play} onClick={() => window.open("/docs#/default", "_blank")}>{variant === "serving" ? "Test Endpoint" : "Test"}</Button>
         <Button icon={RotateCcw} onClick={() => nav(`/deployments/releases?deployment=${encodeURIComponent(s.name)}`)}>Update</Button>
         {variant === "serving" ? <Button icon={Network} onClick={() => { const n = prompt("Instances", String(s.instances_current || 2)); if (n) doAct("scale", { instances: Number(n) }); }}>Scale</Button>
@@ -58,19 +61,19 @@ export function DeploymentDetail({ s, variant = "deployments", onToast }: { s: a
         { key: "config", label: "Configuration", icon: Settings2 }]} />
       {tab === "overview" || tab === "traffic" || tab === "monitoring" ? (
         <>
-          <div className="grid gap-4 lg:grid-cols-[0.95fr_1.5fr_1.15fr]">
+          <div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-[0.95fr_1.5fr_1.15fr]">
             {variant === "deployments" ? (
               <Card title="Deployment Health">
                 <div className="flex items-center gap-4">
                   <Ring value={s.uptime_pct ?? 0} color={C.green} size={120} thickness={12}><div><div className="text-[19px] font-bold leading-none">{s.uptime_pct == null ? "–" : `${s.uptime_pct}%`}</div><div className="text-[12px] text-ink-700">Uptime</div></div></Ring>
-                  <ul className="space-y-2 text-[13px]">{[["model_serving", "Model Serving"], ["api_endpoint", "API Endpoint"], ["auto_scaling", "Auto Scaling"], ["health_checks", "Health Checks"], ["monitoring_alerts", "Monitoring & Alerts"]].map(([k, l]) => (
+                  <ul className="min-w-0 space-y-2 whitespace-nowrap text-[13px]">{[["model_serving", "Model Serving"], ["api_endpoint", "API Endpoint"], ["auto_scaling", "Auto Scaling"], ["health_checks", "Health Checks"], ["monitoring_alerts", "Monitoring & Alerts"]].map(([k, l]) => (
                     <li key={k} className="flex items-center gap-2"><CheckCircle2 className={s.health_checks[k] ? "h-4 w-4 text-green-500" : "h-4 w-4 text-slate-300"} />{l}</li>))}</ul>
                 </div>
               </Card>
             ) : (
               <Card title="Endpoint" action={<Badge tone="green">{s.status === "running" ? "Active" : tt(s.status)}</Badge>}><div className="mb-1 text-[12.5px] text-ink-700">Endpoint (REST API)</div><EndpointBox endpoint={s.endpoint} name={s.name} /></Card>
             )}
-            <Card title="Live Traffic" subtitle="(Last 24 Hours)" action={<InlineLegend items={[{ label: "Requests", color: C.blue }, { label: "Latency (ms)", color: C.violet }]} />}>
+            <Card className="lg:col-span-2 lg:row-start-2 2xl:col-span-1 2xl:row-start-auto" title="Live Traffic" subtitle="(last 24 hours)" action={<InlineLegend items={[{ label: "Requests", color: C.blue }, { label: "Latency (ms)", color: C.violet }]} />}>
               <DualLines labels={hk} a={s.traffic.requests} b={s.traffic.latency} aLabel="Requests" bLabel="Latency (ms)" height={170} aFormat={(v) => compact(v, 0)} />
             </Card>
             <Card title={variant === "serving" ? "Performance" : "Model Performance (Prod)"}>

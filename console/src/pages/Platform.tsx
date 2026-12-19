@@ -1,13 +1,14 @@
 // Home, Projects, Datasets, Pipelines, AutoML, Audit, Settings and the ML engine pages,
 // on the Hub's existing APIs (projects, datasets, workflows, AutoPilot, audit, tokens, platform).
 import { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { AlertTriangle, AudioLines, Box, Cpu, Database, FileText, FolderOpen, Image, KeyRound, LayoutGrid, MessageSquareText,
-  Play, Plus, Rocket, ShieldCheck, Sparkles, Table2, Upload, Video, Waves, Workflow, Activity, Gauge } from "lucide-react";
+  Play, Plus, Rocket, ShieldCheck, Sparkles, Table2, Upload, Video, Waves, Workflow, Gauge, ArrowRight, PieChart } from "lucide-react";
 import { api, auth, useAction, useConsole, useHub, wsPath } from "../lib/api";
 import { useWorkspace } from "../lib/workspace";
 import { ago, bytes, compact, dateTime, metric, num, title as tt } from "../lib/format";
-import { Badge, Button, Card, DataTable, Empty, ErrorBox, KpiCard, KpiRow, Loading, PageHeader, Progress, StatusBadge, cx } from "../components/ui";
+import { Badge, Button, Card, DataTable, Empty, ErrorBox, KpiCard, KpiRow, Loading, PageHeader, Progress, StatusBadge, Tabs, cx } from "../components/ui";
+import DatasetJourney from "./DatasetJourney";
 import { Field, inputCls, Modal, Toast } from "../components/controls";
 
 export function Home() {
@@ -19,10 +20,40 @@ export function Home() {
   if (ov.error) return <ErrorBox error={ov.error} />;
   const c = ov.data.counts;
   const name = me?.name || me?.email || "there";
+  const hour = new Date().getHours();
+  const greet = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  const quick: [string, string, string, typeof Upload][] = [
+    ["Upload a dataset", "CSV, Excel or Parquet", "/datasets", Upload],
+    ["Train with AutoPilot", "Describe the goal in words", "/automl", Sparkles],
+    ["Open a notebook", "Python, with your data loaded", "/notebooks", FileText],
+    ["Explore with AutoBI", "Charts and answers, no code", "/autobi/analysis", PieChart],
+  ];
   return (
     <>
-      <PageHeader title={`Welcome back, ${name.split(" ")[0]}`} subtitle={`Workspace ${workspace}: your data science platform at a glance.`}
-        actions={<Link to="/automl"><Button variant="primary" icon={Sparkles}>New AutoPilot run</Button></Link>} />
+      <section className="relative mb-5 overflow-hidden rounded-3xl bg-hero-gradient p-6 text-white shadow-[0_24px_60px_-24px_rgba(49,46,129,.8)] sm:p-7">
+        <div aria-hidden className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-fuchsia-500/30 blur-3xl" />
+        <div aria-hidden className="pointer-events-none absolute -bottom-32 left-1/3 h-72 w-72 rounded-full bg-sky-400/20 blur-3xl" />
+        <div aria-hidden className="pointer-events-none absolute inset-0 opacity-[0.08] [background-image:radial-gradient(rgba(255,255,255,.9)_1px,transparent_1px)] [background-size:18px_18px] [mask-image:linear-gradient(90deg,transparent,black_60%)]" />
+        <div className="relative flex flex-wrap items-end justify-between gap-5">
+          <div className="min-w-0">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-2.5 py-0.5 text-[12px] font-medium text-indigo-100 backdrop-blur">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />Workspace · {workspace}</span>
+            <h1 className="mt-3 text-[30px] font-bold leading-tight tracking-[-0.03em] sm:text-[34px]">{greet}, {name.split(" ")[0]}</h1>
+            <p className="mt-1.5 max-w-xl text-[14.5px] text-indigo-100/85">Your data science platform at a glance: what's training, what's live and what needs you.</p>
+          </div>
+          <Link to="/automl" className="press inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-[14px] font-semibold text-brand-700 shadow-[0_10px_30px_-10px_rgba(0,0,0,.5)] hover:bg-indigo-50">
+            <Sparkles className="h-4 w-4" />New AutoPilot run</Link>
+        </div>
+        <div className="relative mt-6 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
+          {quick.map(([label, sub, to, Icon]) => (
+            <Link key={to} to={to} className="group flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.07] px-3.5 py-3 backdrop-blur transition-colors hover:border-white/25 hover:bg-white/[0.12]">
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white/15 text-white"><Icon className="h-[18px] w-[18px]" /></span>
+              <span className="min-w-0 flex-1"><span className="block truncate text-[14px] font-semibold">{label}</span><span className="block truncate text-[12.5px] text-indigo-100/70">{sub}</span></span>
+              <ArrowRight className="h-4 w-4 shrink-0 text-white/50 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-white" />
+            </Link>
+          ))}
+        </div>
+      </section>
       <KpiRow cols={6}>
         <KpiCard icon={FolderOpen} label="Projects" value={num(c.projects)} />
         <KpiCard icon={Table2} label="Datasets" value={num(c.datasets)} />
@@ -39,11 +70,12 @@ export function Home() {
             { key: "req", header: "Req (24h)", align: "right" as const, render: (r: any) => compact(r.requests_24h) }]} />
         </Card>
         <Card title="Recent AutoPilot runs" action={<Link to="/automl" className="text-[13px] font-semibold text-brand-600">AutoML →</Link>}>
-          <ul className="space-y-2 text-[13px]">{ov.data.recent_runs.map((r: any) => <li key={r.id} className="flex items-center gap-2"><StatusBadge status={r.status} /><span className="min-w-0 flex-1 truncate">{r.goal}</span><span className="text-ink-500">{ago(r.created_at)}</span></li>)}
-            {ov.data.recent_runs.length === 0 && <li className="text-ink-500">No runs yet.</li>}</ul>
+          <ul className="-mx-1 space-y-0.5 text-[13px]">{ov.data.recent_runs.map((r: any) => <li key={r.id}><Link to="/automl" className="flex items-center gap-2.5 rounded-xl px-2 py-2 hover:bg-ink-50"><StatusBadge status={r.status} dot /><span className="min-w-0 flex-1 truncate font-medium">{r.goal}</span><span className="shrink-0 text-[12px] text-ink-400">{ago(r.created_at)}</span></Link></li>)}
+            {ov.data.recent_runs.length === 0 && <li><Empty>No runs yet. <Link to="/automl" className="font-semibold text-brand-600">Start one</Link></Empty></li>}</ul>
         </Card>
         <Card title="Activity" action={<Link to="/governance/audit" className="text-[13px] font-semibold text-brand-600">Audit →</Link>}>
-          <ul className="space-y-2 text-[13px]">{ov.data.activity.slice(0, 8).map((a: any) => <li key={a.id} className="flex gap-2"><Activity className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" /><span className="min-w-0 flex-1 truncate">{tt(a.action.replace(".", " "))}: {a.target}</span><span className="shrink-0 text-ink-500">{ago(a.ts)}</span></li>)}</ul>
+          <ol className="relative space-y-3 text-[13px] before:absolute before:bottom-2 before:left-[7px] before:top-2 before:w-px before:bg-line">{ov.data.activity.slice(0, 8).map((a: any) => <li key={a.id} className="relative flex gap-3"><span className="relative z-[1] mt-1 h-[15px] w-[15px] shrink-0 rounded-full border-[3px] border-white bg-gradient-to-br from-brand-400 to-violet-500 shadow-[0_0_0_1px_#e0e7ff]" /><span className="min-w-0 flex-1 truncate"><span className="font-medium text-ink-900">{tt(a.action.replace(".", " "))}</span><span className="text-ink-500">: {a.target}</span></span><span className="shrink-0 text-[12px] text-ink-400">{ago(a.ts)}</span></li>)}
+            {ov.data.activity.length === 0 && <li><Empty>Nothing has happened here yet.</Empty></li>}</ol>
         </Card>
       </div>
     </>
@@ -83,11 +115,22 @@ export function Projects() {
 export function Datasets() {
   const { workspace } = useWorkspace();
   const ds = useHub<any[]>("/api/workspaces/{ws}/datasets");
-  const [sel, setSel] = useState<string | null>(null);
+  const projects = useHub<any[]>("/api/workspaces/{ws}/projects");
+  const [params, setParams] = useSearchParams();
+  const tab = params.get("tab") === "journey" ? "journey" : "list";
+  const sel = params.get("dataset");
+  const setSel = (id: string | null, t: string = tab) => setParams((p) => {
+    const n = new URLSearchParams(p);
+    if (id) n.set("dataset", id); else n.delete("dataset");
+    if (t === "journey") n.set("tab", "journey"); else n.delete("tab");
+    return n;
+  }, { replace: true });
+  const [uploadProject, setUploadProject] = useState("");
   const detail = useHub<any>(sel ? `/api/datasets/${sel}` : null);
   const [toast, setToast] = useState<string | null>(null);
   const up = useAction(async (file: File) => {
     const fd = new FormData(); fd.append("file", file);
+    if (uploadProject) fd.append("project_id", uploadProject);
     const r = await fetch(wsPath(workspace, "/datasets"), { method: "POST", headers: { Authorization: `Bearer ${auth.token}` }, body: fd });
     const j = await r.json(); if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : "Upload failed"); return j;
   });
@@ -95,8 +138,14 @@ export function Datasets() {
   return (
     <>
       <PageHeader title="Datasets" subtitle="Versioned datasets with profiles, quality scores and lineage."
-        actions={<label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-brand-600 px-3.5 py-2 text-[14px] font-semibold text-white"><Upload className="h-4 w-4" />Upload dataset
-          <input type="file" className="hidden" onChange={(e) => e.target.files?.[0] && up.mutate(e.target.files[0], { onSuccess: (r: any) => setToast(`${r.name} v${r.version} uploaded`), onError: (er) => setToast(er.message) })} /></label>} />
+        actions={<div className="flex items-center gap-2">
+          <select aria-label="Project for the upload" className={cx(inputCls, "h-10 w-48")} value={uploadProject} onChange={(e) => setUploadProject(e.target.value)}>
+            <option value="">No project</option>{(projects.data || []).map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+          <label className="press inline-flex h-10 cursor-pointer items-center gap-2 whitespace-nowrap rounded-xl border border-brand-600 bg-gradient-to-b from-brand-500 to-brand-600 px-3.5 text-[14px] font-semibold text-white shadow-[0_6px_16px_-6px_rgba(79,70,229,.65),inset_0_1px_0_rgba(255,255,255,.2)] hover:to-brand-700 focus-within:ring-4 focus-within:ring-brand-500/25"><Upload className="h-4 w-4" />Upload dataset
+          <input type="file" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) up.mutate(f, {
+            onSuccess: (r: any) => { setToast(`${r.name} v${r.version} uploaded`); ds.refetch(); setSel(r.id, "journey"); }, onError: (er) => setToast(er.message) }); }} /></label></div>} />
+      <Tabs active={tab} onChange={(t) => setSel(sel, t)} tabs={[{ key: "list", label: "Datasets", icon: Database }, { key: "journey", label: "Journey", icon: Workflow }]} />
+      {tab === "journey" ? (ds.isLoading ? <Loading /> : <DatasetJourney datasets={ds.data || []} datasetId={sel} onPick={(id) => setSel(id, "journey")} />) : (
       <div className="grid gap-4 xl:grid-cols-[1.4fr_1fr]">
         <Card title={`Datasets (${ds.data?.length ?? 0})`}>
           {ds.isLoading ? <Loading /> : <DataTable rows={ds.data || []} rowKey={(r: any) => r.id} selected={sel} onRowClick={(r: any) => setSel(r.id)} columns={[
@@ -106,7 +155,7 @@ export function Datasets() {
             { key: "q", header: "Quality", render: (r: any) => r.quality_score == null ? "–" : <Badge tone={r.quality_score >= 95 ? "green" : r.quality_score >= 90 ? "amber" : "red"}>{r.quality_score}</Badge> },
             { key: "zone", header: "Zone", render: (r: any) => r.zone ? tt(r.zone) : "–" }, { key: "c", header: "Updated", render: (r: any) => ago(r.created_at) }]} />}
         </Card>
-        <Card title={d ? `${d.name} v${d.version}` : "Dataset"}>
+        <Card title={d ? `${d.name} v${d.version}` : "Dataset"} action={d ? <Button icon={Workflow} onClick={() => setSel(d.id, "journey")}>View journey</Button> : undefined}>
           {!sel ? <Empty>Select a dataset.</Empty> : !d ? <Loading /> : (
             <div className="space-y-4 text-[13px]">
               <div className="grid grid-cols-3 gap-2">{[["Rows", num(d.rows)], ["Columns", num(d.columns)], ["Size", bytes(d.size_bytes)]].map(([l, v]) => <div key={l} className="rounded-lg border border-line p-2"><div className="text-ink-700">{l}</div><div className="text-[17px] font-bold">{v}</div></div>)}</div>
@@ -116,7 +165,7 @@ export function Datasets() {
             </div>
           )}
         </Card>
-      </div>
+      </div>)}
       <Toast message={toast} onClose={() => setToast(null)} />
     </>
   );

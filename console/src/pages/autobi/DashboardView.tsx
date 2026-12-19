@@ -1,16 +1,32 @@
 import { useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, Bell, Check, Copy, Download, Pencil, RefreshCw, Sparkles, Star, Target, Trash2 } from "lucide-react";
-import { Badge, Button, Card, cx, ErrorBox, Loading, PageHeader } from "../../components/ui";
+import { ArrowDown, ArrowUp, BarChart3, Bell, Calendar, Check, ChevronRight, Clock, Copy, Database, Download, Gauge, LayoutDashboard, Lock, Pencil, RefreshCw, Sparkles, Star, Target, Trash2, User } from "lucide-react";
+import { Button, Card, cx, ErrorBox, Loading } from "../../components/ui";
 import { Modal, Toast } from "../../components/controls";
 import { AskBox, BiChart, FilterBar, InsightList, KpiCards, TypePicker } from "../../components/bi";
 import { api, useHub } from "../../lib/api";
 import { useWorkspace } from "../../lib/workspace";
 import { ago } from "../../lib/format";
 import { biPath, type DashCard, download, type Field, type Filters, fmtValue, parseAmount, type View } from "../../lib/bi";
+import { type DataStage, DataStagePanel, StagePill } from "./stage";
 
-type Full = DashCard & { spec: any; view: View & { error?: string }; fields: Field[]; kpis: { id: string; label: string }[]; currency?: string | null };
+type Full = DashCard & { spec: any; view: View & { error?: string }; fields: Field[]; kpis: { id: string; label: string }[]; currency?: string | null;
+  data_stage?: DataStage | null };
+
+/** A section title inside the dashboard: an accent bar, the title, an optional note and actions. */
+function Section({ icon: Icon, title, note, right }: { icon: typeof BarChart3; title: string; note?: string; right?: React.ReactNode }) {
+  return (
+    <div className="mb-3 mt-7 flex flex-wrap items-end justify-between gap-2 first:mt-0">
+      <div className="flex min-w-0 items-center gap-2.5">
+        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-brand-50 text-brand-600 ring-1 ring-inset ring-brand-100"><Icon className="h-4 w-4" /></span>
+        <div className="min-w-0"><h2 className="text-[16px] font-bold leading-tight tracking-[-0.01em] text-ink-900">{title}</h2>
+          {note && <p className="truncate text-[12.5px] text-ink-500">{note}</p>}</div>
+      </div>
+      {right}
+    </div>
+  );
+}
 
 export default function BiDashboardView() {
   const { id = "" } = useParams();
@@ -72,27 +88,50 @@ export default function BiDashboardView() {
 
   return (
     <div>
-      <PageHeader crumbs={[{ label: "AutoBI", to: "/autobi" }, { label: "Saved Dashboards", to: "/autobi/dashboards" }, { label: d.name }]}
-        title={d.name} subtitle={d.description || undefined}
-        actions={<>
-          <button aria-label={d.starred ? "Remove from favorites" : "Add to favorites"} aria-pressed={d.starred} onClick={() => act("star", () => api("POST", `/api/autobi/dashboards/${id}/star`))}
-            className={cx("press grid h-10 w-10 place-items-center rounded-lg border border-line bg-white shadow-sm", d.starred ? "text-amber-500" : "text-ink-500")}><Star className={cx("h-[18px] w-[18px]", d.starred && "fill-current")} /></button>
-          <Button icon={RefreshCw} loading={busy === "refresh"} onClick={() => act("refresh", () => api("POST", `/api/autobi/dashboards/${id}/refresh`), "Refreshed; alert rules checked")}>Refresh</Button>
-          <Button icon={Bell} onClick={() => setAlertsOpen(true)} disabled={!d.can_edit}>Alerts{spec.alerts?.length ? ` (${spec.alerts.length})` : ""}</Button>
-          <Button icon={Download} loading={busy === "export"} onClick={exportPdf}>Export PDF</Button>
-          <Button icon={Copy} onClick={() => act("dup", async () => { const c = await api<DashCard>("POST", `/api/autobi/dashboards/${id}/duplicate`, {}); nav(`/autobi/dashboards/${c.id}`); }, "Copied")}>Duplicate</Button>
-          {d.can_edit && <Button variant={edit ? "primary" : "secondary"} icon={edit ? Check : Pencil} onClick={() => setEdit((e) => !e)}>{edit ? "Done" : "Edit"}</Button>}
-        </>} />
-      <div className="mb-3 flex flex-wrap items-center gap-2 text-[12.5px] text-ink-500">
-        <Badge tone="blue">v{d.version}</Badge><span>{d.dataset?.name} v{d.dataset?.version}</span><span>· {d.owner?.name}</span>
-        <span>· refreshed {ago(d.last_refreshed_at)}</span>{d.auto_refresh_minutes ? <span>· auto refresh every {d.auto_refresh_minutes} min</span> : null}
-        {d.access === "private" && <Badge tone="amber">Private</Badge>}
-        {d.tags.map((t) => <Badge key={t} tone="gray">{t}</Badge>)}
-      </div>
+      <header className="relative mb-5 overflow-hidden rounded-3xl bg-hero-gradient px-5 py-5 text-white shadow-lift sm:px-7 sm:py-6">
+        <div aria-hidden className="pointer-events-none absolute -right-16 -top-24 h-64 w-64 rounded-full bg-violet-500/25 blur-3xl" />
+        <div aria-hidden className="pointer-events-none absolute -bottom-24 left-1/3 h-56 w-56 rounded-full bg-indigo-400/20 blur-3xl" />
+        <nav aria-label="Breadcrumb" className="relative mb-3 flex flex-wrap items-center gap-1.5 text-[12.5px] text-white/70">
+          <Link to="/autobi" className="font-medium hover:text-white">AutoBI</Link><ChevronRight className="h-3.5 w-3.5" />
+          <Link to="/autobi/dashboards" className="font-medium hover:text-white">Saved Dashboards</Link><ChevronRight className="h-3.5 w-3.5" />
+          <span className="truncate text-white/90">{d.name}</span>
+        </nav>
+        <div className="relative flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0 max-w-3xl">
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[11.5px] font-semibold text-white/90 ring-1 ring-inset ring-white/20"><LayoutDashboard className="h-3 w-3" />Dashboard · v{d.version}</span>
+              <StagePill stage={d.data_stage && (d.data_stage.kind !== "raw" || d.data_stage.after || d.data_stage.counterpart) ? d.data_stage.kind : d.stage} dark />
+              {d.access === "private" && <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[11.5px] font-semibold text-white/90 ring-1 ring-inset ring-white/20"><Lock className="h-3 w-3" />Private</span>}
+            </div>
+            <h1 className="text-[26px] font-bold leading-tight tracking-[-0.025em] sm:text-[30px]">{d.name}</h1>
+            {d.description && <p className="mt-1.5 text-[14px] leading-relaxed text-white/75">{d.description}</p>}
+            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[12.5px] text-white/70">
+              {d.dataset && <span className="inline-flex items-center gap-1.5"><Database className="h-3.5 w-3.5" />{d.dataset.name} v{d.dataset.version}</span>}
+              <span className="inline-flex items-center gap-1.5"><User className="h-3.5 w-3.5" />{d.owner?.name}</span>
+              <span className="inline-flex items-center gap-1.5"><Clock className="h-3.5 w-3.5" />Refreshed {ago(d.last_refreshed_at)}</span>
+              {d.auto_refresh_minutes ? <span className="inline-flex items-center gap-1.5"><RefreshCw className="h-3.5 w-3.5" />Every {d.auto_refresh_minutes} min</span> : null}
+              <span className="inline-flex items-center gap-1.5"><Calendar className="h-3.5 w-3.5" />{v.period.label}</span>
+            </div>
+            {d.tags.length > 0 && <div className="mt-3 flex flex-wrap gap-1.5">{d.tags.map((t) => <span key={t} className="rounded-full bg-white/10 px-2 py-0.5 text-[11.5px] font-medium text-white/85 ring-1 ring-inset ring-white/15">{t}</span>)}</div>}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button aria-label={d.starred ? "Remove from favorites" : "Add to favorites"} aria-pressed={d.starred} onClick={() => act("star", () => api("POST", `/api/autobi/dashboards/${id}/star`))}
+              className={cx("press grid h-10 w-10 place-items-center rounded-xl bg-white/10 ring-1 ring-inset ring-white/20 hover:bg-white/20", d.starred ? "text-amber-300" : "text-white/80")}><Star className={cx("h-[18px] w-[18px]", d.starred && "fill-current")} /></button>
+            <Button icon={RefreshCw} loading={busy === "refresh"} onClick={() => act("refresh", () => api("POST", `/api/autobi/dashboards/${id}/refresh`), "Refreshed; alert rules checked")}>Refresh</Button>
+            <Button icon={Bell} onClick={() => setAlertsOpen(true)} disabled={!d.can_edit}>Alerts{spec.alerts?.length ? ` (${spec.alerts.length})` : ""}</Button>
+            <Button icon={Download} loading={busy === "export"} onClick={exportPdf}>Export PDF</Button>
+            <Button icon={Copy} onClick={() => act("dup", async () => { const c = await api<DashCard>("POST", `/api/autobi/dashboards/${id}/duplicate`, {}); nav(`/autobi/dashboards/${c.id}`); }, "Copied")}>Duplicate</Button>
+            {d.can_edit && <Button variant={edit ? "primary" : "secondary"} icon={edit ? Check : Pencil} onClick={() => setEdit((e) => !e)}>{edit ? "Done" : "Edit"}</Button>}
+          </div>
+        </div>
+      </header>
+      {d.data_stage && <DataStagePanel stage={d.data_stage} datasetId={d.dataset?.id || ""} canBuild={d.can_edit} />}
+      <Section icon={Gauge} title="Key metrics" note={v.period.compare_label ? `${v.period.label}, compared with ${v.period.compare_label}` : v.period.label} />
       <FilterBar fields={d.fields} filters={v.filters} onChange={setFilters}
         right={filters && d.can_edit ? <Button onClick={saveFilters} loading={busy === "spec"}>Save filters as default</Button> : <span className="text-[12.5px] text-ink-500">{v.period.label}</span>} />
       {v.alerts.length > 0 && <div role="alert" className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800"><Bell className="mr-1.5 inline h-4 w-4" />{v.alerts.map((a: any) => a.message).join(" · ")}</div>}
       <KpiCards cards={v.kpis} compare={v.period.compare_label} loading={filtered.isFetching} />
+      <Section icon={BarChart3} title="Charts" note={`${v.tiles.length} chart${v.tiles.length === 1 ? "" : "s"}${edit ? " · editing: rename, resize, reorder or remove" : ""}`} />
       <div className={cx("grid gap-4 transition-opacity xl:grid-cols-2", (filtered.isFetching || busy === "spec") && "opacity-70")}>
         {v.tiles.map((t, i) => (
           <Card key={t.id || i} className={t.w === 2 ? "xl:col-span-2" : ""} title={t.title}
@@ -111,7 +150,8 @@ export default function BiDashboardView() {
         ))}
         {!v.tiles.length && <Card className="xl:col-span-2"><p className="text-[13px] text-ink-500">No charts yet: ask a question below and add the answer.</p></Card>}
       </div>
-      <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+      <Section icon={Sparkles} title="Explore further" note="Ask a question in plain words, or start from an insight" />
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <Card title={<span className="inline-flex items-center gap-2"><Sparkles className="h-4 w-4 text-violet-500" />Ask MLPilot AI</span>}
           action={d.can_edit ? <span className="text-[12px] text-ink-500">“Add to Dashboard” adds the chart here</span> : undefined}>
           <AskBox datasetId={d.dataset?.id || ""} filters={v.filters} currency={d.currency} inputRef={askRef}

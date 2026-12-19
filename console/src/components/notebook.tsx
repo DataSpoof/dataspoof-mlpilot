@@ -102,36 +102,68 @@ function inline(s: string): ReactNode {
   return <Fragment>{parts}</Fragment>;
 }
 
-/** A code editor: a monospace textarea that grows, with Tab indentation and Jupyter keyboard shortcuts. */
-export function CodeArea({ value, onChange, onRun, onRunNext, onComplete, placeholder, autoFocus, minRows = 2, readOnly }: {
+const PY_KW = new Set("False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield match case".split(" "));
+const PY_BI = new Set("print len range enumerate zip map filter sorted reversed list dict set tuple str int float bool type isinstance hasattr getattr open sum min max abs round any all super self cls display".split(" "));
+const PY_TOKEN = /(#[^\n]*)|((?:\b[rRbBuUfF]{1,2})?(?:"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?))|(@[\w.]+)|(\b\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?j?\b)|([A-Za-z_]\w*)/g;
+const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/** Python source as HTML with token classes (tok-kw, tok-str, ...). Everything is escaped. */
+export function highlightPython(src: string): string {
+  let out = "", last = 0, prev = "";
+  for (const m of src.matchAll(PY_TOKEN)) {
+    const at = m.index ?? 0, t = m[0];
+    out += esc(src.slice(last, at));
+    last = at + t.length;
+    let cls = "";
+    if (m[1]) cls = "tok-com";
+    else if (m[2]) cls = "tok-str";
+    else if (m[3]) cls = "tok-dec";
+    else if (m[4]) cls = "tok-num";
+    else if (PY_KW.has(t)) cls = "tok-kw";
+    else if (prev === "def" || prev === "class") cls = "tok-fn";
+    else if (PY_BI.has(t)) cls = "tok-bi";
+    else if (src[last] === "(") cls = "tok-call";
+    if (m[5]) prev = t;
+    out += cls ? `<span class="${cls}">${esc(t)}</span>` : esc(t);
+  }
+  return out + esc(src.slice(last)) + "\n";
+}
+
+/** A code editor: a monospace textarea that grows, with Tab indentation, Jupyter keyboard shortcuts and
+ *  (for code) Python syntax colours drawn underneath the text. */
+export function CodeArea({ value, onChange, onRun, onRunNext, onComplete, placeholder, autoFocus, minRows = 2, readOnly, highlight }: {
   value: string; onChange: (v: string) => void; onRun?: () => void; onRunNext?: () => void;
   onComplete?: (code: string, cursor: number, apply: (start: number, end: number, text: string) => void) => void;
-  placeholder?: string; autoFocus?: boolean; minRows?: number; readOnly?: boolean;
+  placeholder?: string; autoFocus?: boolean; minRows?: number; readOnly?: boolean; highlight?: boolean;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     const t = ref.current;
-    if (t) { t.style.height = "auto"; t.style.height = `${Math.max(t.scrollHeight, minRows * 20 + 16)}px`; }
+    if (t) { t.style.height = "auto"; t.style.height = `${Math.max(t.scrollHeight, minRows * 20)}px`; }
   }, [value, minRows]);
   const apply = (start: number, end: number, text: string) => {
     const next = value.slice(0, start) + text + value.slice(end);
     onChange(next);
     requestAnimationFrame(() => { const t = ref.current; if (t) { t.focus(); t.selectionStart = t.selectionEnd = start + text.length; } });
   };
+  const text = "m-0 whitespace-pre-wrap break-words font-mono text-[13px] leading-5 [tab-size:4]";
   return (
-    <textarea ref={ref} value={value} readOnly={readOnly} autoFocus={autoFocus} placeholder={placeholder} spellCheck={false}
-      onChange={(e) => onChange(e.target.value)}
-      onKeyDown={(e) => {
-        const t = e.currentTarget;
-        if (e.key === "Enter" && e.shiftKey && onRunNext) { e.preventDefault(); onRunNext(); return; }
-        if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && onRun) { e.preventDefault(); onRun(); return; }
-        if (e.key === "Tab" && !e.shiftKey) {
-          e.preventDefault();
-          const before = value.slice(0, t.selectionStart);
-          if (onComplete && t.selectionStart === t.selectionEnd && /[\w.]$/.test(before)) { onComplete(value, t.selectionStart, apply); return; }
-          apply(t.selectionStart, t.selectionEnd, "    ");
-        }
-      }}
-      className="block w-full resize-none bg-transparent font-mono text-[13px] leading-5 text-ink-900 outline-none placeholder:text-ink-400" />
+    <div className="relative">
+      {highlight && <pre aria-hidden className={`code-hl pointer-events-none absolute inset-0 overflow-hidden text-ink-900 ${text}`} dangerouslySetInnerHTML={{ __html: highlightPython(value) }} />}
+      <textarea ref={ref} value={value} readOnly={readOnly} autoFocus={autoFocus} placeholder={placeholder} spellCheck={false}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          const t = e.currentTarget;
+          if (e.key === "Enter" && e.shiftKey && onRunNext) { e.preventDefault(); onRunNext(); return; }
+          if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && onRun) { e.preventDefault(); onRun(); return; }
+          if (e.key === "Tab" && !e.shiftKey) {
+            e.preventDefault();
+            const before = value.slice(0, t.selectionStart);
+            if (onComplete && t.selectionStart === t.selectionEnd && /[\w.]$/.test(before)) { onComplete(value, t.selectionStart, apply); return; }
+            apply(t.selectionStart, t.selectionEnd, "    ");
+          }
+        }}
+        className={`relative block w-full resize-none bg-transparent outline-none placeholder:text-ink-400 ${text} ${highlight ? "text-transparent caret-ink-900 selection:bg-brand-200/70" : "text-ink-900"}`} />
+    </div>
   );
 }

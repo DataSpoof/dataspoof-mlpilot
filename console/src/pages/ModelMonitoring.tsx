@@ -104,14 +104,14 @@ export default function ModelMonitoring() {
     <>
       <PageHeader crumbs={[{ label: "Monitoring", to: "/monitoring/models" }, { label: "Model Monitoring" }]} title="Model Monitoring"
         subtitle="Track the health, performance, and drift of a deployed model in production."
-        actions={<><PeriodSelect /><RefreshButton /><Button variant="primary" icon={Settings2}>Configure Monitor</Button></>} />
-      <div className="mb-4 grid gap-3 rounded-xl border border-line bg-white p-3 shadow-card md:grid-cols-[1.4fr_repeat(5,1fr)]">
-        <div className="flex items-center gap-3"><Box className="h-8 w-8 text-brand-600" />
+        actions={<><PeriodSelect /><RefreshButton /><Button variant="primary" icon={Settings2} onClick={() => setTab("config")}>Configure Monitor</Button></>} />
+      <div className="mb-4 grid gap-3 rounded-2xl border border-line bg-white p-3.5 shadow-card sm:grid-cols-3 xl:grid-cols-[1.4fr_repeat(5,1fr)]">
+        <div className="flex min-w-0 items-center gap-3 sm:col-span-3 xl:col-span-1"><Box className="h-8 w-8 shrink-0 text-brand-600" />
           <select aria-label="Model" value={d.selected} onChange={(e) => setModel(e.target.value)} className="min-w-0 flex-1 bg-transparent text-[17px] font-bold outline-none">{d.models.map((x: string) => <option key={x}>{x}</option>)}</select>
           <Badge tone="green">Production</Badge></div>
         {[["Model Version", `v${h.version}`], ["Deployment", h.deployment || "–"], ["Model Type", algo(h.algorithm)], ["Environment", <Badge tone="green">{tt(h.environment)}</Badge>],
           ["Live Since", h.live_since ? `${date(h.live_since)} (${h.live_days}d)` : "–"]].map(([l, v]: any) => (
-          <div key={l} className="border-l border-line pl-3"><div className="text-[12.5px] text-ink-700">{l}</div><div className="text-[15px] font-semibold">{v}</div></div>
+          <div key={l} className="min-w-0 border-l border-line pl-3"><div className="text-[12.5px] text-ink-500">{l}</div><div className="truncate text-[15px] font-semibold">{v}</div></div>
         ))}
       </div>
       <Tabs active={tab} onChange={setTab} tabs={[{ key: "overview", label: "Overview", icon: Gauge }, { key: "performance", label: "Performance", icon: TrendingUp },

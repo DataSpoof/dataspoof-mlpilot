@@ -20,13 +20,20 @@ export class ApiError extends Error {
 export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = { Authorization: `Bearer ${auth.token}` };
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const res = await fetch(path, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
+  let res: Response;
+  try {
+    res = await fetch(path, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
+  } catch {
+    // The browser says only "Failed to fetch" when the Hub doesn't answer at all (stopped, restarting, offline).
+    throw new ApiError(0, "Couldn't reach the Hub: it may be restarting or stopped. Check it's running, then try again.");
+  }
   if (res.status === 401) {
     auth.clear();
     window.dispatchEvent(new Event("mlp:signed-out"));
   }
   const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
+  let data: any = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = { detail: res.ok ? undefined : text.slice(0, 300) }; }
   if (!res.ok) {
     const d = data?.detail;
     // FastAPI validation errors: [{loc: ["body", "name"], msg: "..."}] -> "name: ..."

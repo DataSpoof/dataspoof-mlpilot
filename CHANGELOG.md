@@ -5,6 +5,75 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
 
 ## [Unreleased]
 
+### Changed: a new notebook editor
+- Notebooks have a File / Edit / View / Insert / Runtime / Help menu bar, a runtime status chip, and a toolbar
+  (add code or text, run all, interrupt, restart, clear outputs).
+- Each code cell has a round run button with its run number, a tick or cross with the time taken, and Python
+  syntax colours. The selected cell has a floating toolbar (move, change type, clear output, delete), and
+  "+ Code / + Text" appears between cells on hover.
+- Text cells show a live preview while you edit them.
+- A side panel shows a table of contents built from headings, datasets to insert, runs from the notebook,
+  and keyboard shortcuts. New menu actions: run before, run selected and after, restart and run all, clear all
+  outputs (Ctrl+F9 runs all). A status bar shows the runtime, cell count and save state.
+
+### Changed: Intelligent Execution
+- A new page header, a goal form split into "What to predict" and "Limits", and redesigned plan cards: the
+  predicted range on a bar with the goal marked, time, cost and memory, pass/fail chips, and the details
+  folded away.
+- When the Hub can't be reached (stopped or restarting), the Console now says so instead of "Failed to
+  fetch", and a server error that isn't JSON shows its text instead of a parsing error.
+
+### Added: dashboards for raw and cleaned data
+- **AutoBI → Saved Dashboards → Raw + cleaned** cleans a dataset with the standard pipeline, saves the result as a
+  new version, and builds two dashboards: one on the data as uploaded, one on the cleaned data
+  (`POST /api/workspaces/{ws}/autobi/dashboards/raw-and-cleaned`). Running it again reuses the cleaned version
+  and the dashboards. For dashboards, ID columns stay (KPIs count them) and no "was missing" columns are added.
+- Every dashboard says which data it shows. A cleaned dashboard shows what cleaning changed (rows, columns,
+  missing cells, duplicates, quality score, and each step), and each dashboard of a pair links to the other.
+  A raw dashboard can build its cleaned partner in one click.
+- Dashboard pages have a new header (title, data label, dataset, owner, refresh time, period) and titled
+  sections: Key metrics, Charts and Explore further.
+
+### Changed: a new look for the Console
+- One indigo-and-violet theme across every screen: a deeper shell with a lit active item in the sidebar,
+  softer cards, gradient KPI tiles, pill badges, and a redesigned sign-in screen.
+- **Home** opens with a welcome panel and four quick actions (upload, AutoPilot, notebook, AutoBI), and the
+  activity feed is a timeline.
+- Tables, dialogs, menus, toasts, inputs and charts share the new styles. Keyboard focus is always visible.
+- Layouts hold at every width: KPI rows of eight stack their tiles instead of breaking words, and nothing
+  scrolls sideways on a phone or tablet.
+
+### Fixed
+- **Model Registry** failed (500) for models trained by AutoPilot, whose runs recorded the dataset as a
+  bare id. AutoPilot now records the full dataset reference, and older runs are read either way.
+- **Data Explorer:** a scatter plot of a column against itself failed (500), which was the default for
+  datasets with one numeric column.
+- **SQLite Hubs:** page loads could fail with "database is locked" behind a long background write. A
+  token's last use is now written at most once a minute, and the database uses write-ahead logging with a
+  30-second busy timeout.
+- **A/B tests** and other SciPy statistics could fail while another request was importing PyTorch. The
+  Hub imports it once at start when it is installed (`AC_HUB_PRELOAD=0` turns this off).
+- Buttons that did nothing: Configure Monitor, Share on a dashboard, Schedule Release (now **Plan
+  rollout**), and the "⋯" buttons on Deployments, Models and Releases, which now open real menus.
+- Batch Jobs' Upload Data and Settings shortcuts reloaded the whole page instead of moving within it.
+
+### Changed: sample data stays out of your way
+- Workspaces can be marked as sample data (`Workspace.sample`; `/api/me` lists them in `sample_workspaces`).
+  The console opens your own workspace, never a sample one unless you switch to it. The workspace menu lists
+  samples apart, and a banner inside a sample workspace says so.
+- `mlpilot hub demo` marks its workspace as sample data and creates an empty `my-workspace` for your own work.
+
+### Added: dataset journey
+- **Datasets → Journey** in the Console shows a dataset's project and everything that happened after it
+  was uploaded, across its versions (`GET /api/datasets/{id}/journey`).
+  - **Stages:** data, quality, analysis, training, models, deployment and monitoring, each with a status
+    and the next step to take.
+  - **Timeline:** uploads and derived versions, quality, dashboards and reports, AutoPilot runs,
+    AutoML, training, goal-plan and allocation jobs, registered models, deployments and incidents.
+    Each event says who did it, and failed runs give the reason.
+- A dataset can be put in a project from the Journey tab (`PUT /api/datasets/{id}/project`, all versions),
+  and the upload button takes a project.
+
 ### Added: value of computation
 - **`mlpilot.mci.allocate`** decides where compute goes, one computation at a time, under a budget
   ([guide](https://dataspoof.github.io/dataspoof-mlpilot/guide/compute-intelligence/#decide-where-compute-goes)).

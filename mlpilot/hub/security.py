@@ -46,7 +46,14 @@ def user_from_api_token(session, token: str) -> User:
         expires = expires.replace(tzinfo=_dt.timezone.utc)
     if expires is not None and expires < utcnow():
         raise AuthError(401, "Token expired")
-    row.last_used_at = utcnow()
+    # refreshed at most once a minute: writing it on every request turns each page load (half a dozen parallel
+    # reads) into a queue of writes, which on SQLite fails with "database is locked" behind any long writer
+    now = utcnow()
+    last = row.last_used_at
+    if last is not None and last.tzinfo is None:
+        last = last.replace(tzinfo=_dt.timezone.utc)
+    if last is None or now - last > _dt.timedelta(seconds=60):
+        row.last_used_at = now
     return row.user
 
 

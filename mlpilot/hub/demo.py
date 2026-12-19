@@ -101,8 +101,11 @@ def binary_metrics(model, holdout) -> dict:
 
 
 def seed_demo(database_url: str | None = None, artifact_root: str | None = None, *, workspace: str = "demo",
-              rows: int = 6000, train_budget: float = 8.0, log=print) -> dict:
-    """Build the demo workspace; returns ``{"token": <admin API token>, "workspace": ...}`` (token shown once)."""
+              rows: int = 6000, train_budget: float = 8.0, log=print, own_workspace: str | None = "my-workspace") -> dict:
+    """Build the demo workspace; returns ``{"token": <admin API token>, "workspace": ...}`` (token shown once).
+
+    The demo workspace is marked as sample data: the console never opens it unless you switch to it. An empty
+    ``own_workspace`` (default ``my-workspace``) is created for your own work and opened by default."""
     import os
 
     from fastapi.testclient import TestClient
@@ -448,9 +451,15 @@ def seed_demo(database_url: str | None = None, artifact_root: str | None = None,
             "simulated": ["request / latency / uptime / utilization time series", "remote cluster records", "lake activity counts",
                           "earlier job and incident history", "schedule run history", "container registry records, pulls, builds and scans",
                           "compliance history", "sales_analytics orders and web_funnel events (AutoBI demo data)"]})
+        s.get(Workspace, ws_id).sample = True          # sample data: listed apart, never opened by default
         s.commit()
+    if own_workspace and own_workspace != workspace:
+        r = c.post("/api/workspaces", json={"name": own_workspace}, headers=H)
+        if r.status_code not in (201, 409):
+            raise RuntimeError(f"creating {own_workspace}: {r.status_code} {r.text[:200]}")
+        log(f"Your own (empty) workspace: '{own_workspace}'. The sample data stays in '{workspace}'.")
     log("Done.")
-    return {"token": admin_token, "workspace": workspace}
+    return {"token": admin_token, "workspace": workspace, "own_workspace": own_workspace}
 
 
 def _sales_frame() -> pl.DataFrame:

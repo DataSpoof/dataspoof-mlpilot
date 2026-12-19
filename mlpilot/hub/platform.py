@@ -71,6 +71,10 @@ class WorkflowIn(BaseModel):
     schedule: str | None = Field(default=None, max_length=100)
 
 
+class DatasetProjectIn(BaseModel):
+    project_id: str | None = None             # None takes the dataset out of its project
+
+
 class PlanIn(BaseModel):
     text: str = Field(min_length=3, max_length=4000)
     dataset_id: str | None = None
@@ -431,6 +435,196 @@ def add_platform_routes(app, deps: SimpleNamespace):
                             "re-validate them before relying on a new version") if (deps_ or models) else
                            "Nothing depends on this dataset yet"}
 
+    @app.put("/api/datasets/{dataset_id}/project")
+    def set_dataset_project(dataset_id: str, body: DatasetProjectIn, request: Request, user: User = Depends(current_user),
+                            session=Depends(db)):
+        """Put every version of a dataset in a project (or take it out)."""
+        d = dataset_row(session, user, dataset_id, "data_scientist")
+        p = None
+        if body.project_id:
+            p = project_row(session, user, body.project_id, "data_scientist")
+            if p.workspace_id != d.workspace_id:
+                raise HTTPException(422, "The project is in another workspace")
+        versions = list(session.scalars(select(Dataset).where(Dataset.workspace_id == d.workspace_id, Dataset.name == d.name)))
+        for v in versions:
+            v.project_id = p.id if p else None
+        audit(session, request.state.actor, "dataset.project_changed", workspace=session.get(Workspace, d.workspace_id).name,
+              target=d.name, details={"project": p.name if p else None, "versions": len(versions)}, ip=ip(request))
+        return {"dataset": d.name, "versions": len(versions), "project": {"id": p.id, "name": p.name} if p else None}
+
+    @app.get("/api/datasets/{dataset_id}/journey")
+    def dataset_journey(dataset_id: str, user: User = Depends(current_user), session=Depends(db)):
+        """Everything that happened to a dataset after it arrived, across its versions: its project, the
+        uploads and derived versions, quality, AutoBI, training (AutoPilot, AutoML, training jobs, goal plans,
+        allocations), the models it produced, their deployments and monitoring. Stages and one timeline."""
+        from .db import BIDashboard, BIModel, BIReport, ComputeJob, Incident
+        d = dataset_row(session, user, dataset_id, "viewer")
+        versions = list(session.scalars(select(Dataset).where(Dataset.workspace_id == d.workspace_id, Dataset.name == d.name)
+                                        .order_by(Dataset.version)))
+        vids = {v.id for v in versions}
+        vnum = {v.id: v.version for v in versions}
+        people: dict = {}
+
+        def who(uid):
+            if not uid:
+                return None
+            if uid not in people:
+                u = session.get(User, uid)
+                people[uid] = (u.name or u.email or u.subject) if u else None
+            return people[uid]
+
+        def at(x):
+            return x.isoformat() if x is not None else None
+        events: list = []
+
+        def add(stage, when, title, *, status="done", detail=None, by=None, link=None):
+            events.append({"stage": stage, "at": at(when), "title": title, "status": status, "detail": detail, "by": by, "link": link})
+
+        # project: the newest version's (a dataset's versions normally share it)
+        pid = next((v.project_id for v in reversed(versions) if v.project_id), None)
+        proj = session.get(Project, pid) if pid else None
+        # data and quality
+        for v in versions:
+            src = f" from {v.source}" if v.source else ""
+            if v.parent_id and v.parent_id in vnum:
+                add("data", v.created_at, f"v{v.version} derived from v{vnum[v.parent_id]}", by=who(v.created_by),
+                    detail=f"{len(v.transform or [])} Data Studio step(s); {v.rows:,} rows × {v.columns} columns")
+            else:
+                add("data", v.created_at, f"v{v.version} {'registered' if getattr(v, 'external', False) else 'uploaded'}{src}",
+                    by=who(v.created_by), detail=f"{v.rows:,} rows × {v.columns} columns")
+            high = [i for i in (v.quality or {}).get("issues", []) if i.get("severity") == "high"]
+            q = v.quality_score
+            add("quality", v.created_at, f"v{v.version} quality {q:.0f}/100" if q is not None else f"v{v.version} profiled",
+                status="warning" if (q is not None and q < 90) or high else "done",
+                detail=(f"{len(high)} high-severity issue(s): " + "; ".join((i.get("title") or i.get("check") or "")
+                                                                          for i in high[:3])) if high else "no high-severity issues")
+        dom = (versions[-1].domain or {})
+        if dom.get("domain"):
+            uc = (dom.get("use_cases") or [{}])[0]
+            add("quality", versions[-1].created_at, f"Industry detected: {dom.get('title') or dom['domain']}",
+                detail=f"suggested use case: {uc.get('title')} (target {uc.get('target_column')})" if uc.get("title") else None)
+        derived = list(session.scalars(select(Dataset).where(Dataset.parent_id.in_(vids), Dataset.name != d.name)))
+        for x in derived:
+            add("data", x.created_at, f"Derived dataset {x.name} v{x.version}", by=who(x.created_by),
+                link={"page": "dataset", "id": x.id})
+        # analysis (AutoBI)
+        bm = session.scalar(select(BIModel).where(BIModel.workspace_id == d.workspace_id, BIModel.dataset_name == d.name))
+        if bm is not None:
+            add("analysis", bm.updated_at, "AutoBI semantic model set up", by=who(bm.updated_by))
+        for b in session.scalars(select(BIDashboard).where(BIDashboard.dataset_id.in_(vids))):
+            add("analysis", b.created_at, f"Dashboard: {b.name}", by=who(b.owner_id), detail=f"v{vnum[b.dataset_id]} · {b.version} edit(s)",
+                link={"page": "dashboard", "id": b.id})
+        for r in session.scalars(select(BIReport).where(BIReport.dataset_id.in_(vids))):
+            add("analysis", r.last_run_at or r.created_at, f"Report: {r.name}", status={"failed": "failed", "running": "running"}.get(r.status, "done"),
+                by=who(r.created_by), detail=r.kind, link={"page": "report", "id": r.id})
+        # training
+        models: dict = {}                                   # (name, version) -> how it was made
+        runs_ap = list(session.scalars(select(AutopilotRun).where(AutopilotRun.dataset_id.in_(vids))))
+        for r in runs_ap:
+            st = {"succeeded": "done", "failed": "failed", "running": "running", "queued": "running",
+                  "waiting_approval": "waiting"}.get(r.status, r.status)
+            failed = next((s for s in (r.steps or []) if isinstance(s, dict) and s.get("status") == "failed"), None)
+            goal = r.goal or {}
+            add("training", r.created_at, f"AutoPilot: predict {goal.get('target')}", status=st, by=who(r.requested_by),
+                detail=(f"failed at {failed.get('id')}: {str(failed.get('error') or '')[:300]}" if failed else
+                        r.error[:300] if r.error else (f"{', '.join(f'{k} {v:.3f}' for k, v in list((r.metrics or {}).items())[:2] if isinstance(v, (int, float)))}"
+                                                        if r.metrics else None)),
+                link={"page": "autopilot", "id": r.id})
+            if r.model_name and r.model_version:
+                models[(r.model_name, r.model_version)] = "AutoPilot"
+        jobs = []
+        for j in session.scalars(select(ComputeJob).where(ComputeJob.workspace_id == d.workspace_id)
+                                 .order_by(ComputeJob.created_at.desc()).limit(2000)):
+            cfg = j.config or {}
+            ref = cfg.get("dataset_id") or (cfg.get("request") or {}).get("dataset_id") or (cfg.get("goal") or {}).get("dataset_id")
+            if ref in vids or (j.input_uri or "").startswith(f"dataset:{d.name}:v"):
+                jobs.append(j)
+        kind_label = {"automl": "AutoML", "training": "Training", "plan": "Goal plan", "allocate": "Compute allocation",
+                      "zerogpu": "ZeroGPU", "batch": "Batch scoring"}
+        for j in jobs:
+            st = {"completed": "done", "failed": "failed", "cancelled": "failed", "running": "running", "queued": "running"}.get(j.status, j.status)
+            cfg = j.config or {}
+            res = cfg.get("result") or {}
+            detail = (j.error or "")[:300] or None
+            if j.kind == "allocate" and res:
+                detail = f"best {res.get('best')}, test {res.get('metric', '')} {res.get('test')}; spent ${res.get('spent_usd', 0):.3f}"
+            elif j.kind == "plan" and cfg.get("plans"):
+                detail = f"recommended {cfg['plans'].get('recommended') or 'none'}"
+            add("training", j.created_at, f"{kind_label.get(j.kind, j.kind)}: {j.name.split(': ', 1)[-1]}", status=st, by=who(j.user_id),
+                detail=detail, link={"page": "job", "id": j.id, "kind": j.kind})
+            for reg in cfg.get("registered", []):
+                models[(reg["model"], reg["version"])] = "allocation"
+        run_ids = []
+        for r in session.scalars(select(Run).where(Run.workspace_id == d.workspace_id).order_by(Run.started_at.desc()).limit(3000)):
+            refs = {x.get("id") if isinstance(x, dict) else x for x in (r.datasets or [])}
+            if refs & vids:
+                run_ids.append(r.id)
+        if run_ids:
+            for mv in session.scalars(select(ModelVersion).where(ModelVersion.run_id.in_(run_ids))):
+                models.setdefault((mv.model_name, mv.version), "experiment run")
+        # models, deployments, monitoring
+        mvs = []
+        for (name, ver), how in models.items():
+            mv = session.scalar(select(ModelVersion).where(ModelVersion.workspace_id == d.workspace_id, ModelVersion.model_name == name,
+                                                           ModelVersion.version == ver))
+            if mv is None:
+                continue
+            mvs.append(mv)
+            m = {k: v for k, v in (mv.metrics or {}).items() if isinstance(v, (int, float))}
+            add("models", mv.created_at, f"Model registered: {name} v{ver}", by=who(mv.created_by),
+                detail=f"from {how}; stage {mv.stage}" + (f"; {', '.join(f'{k} {v:.3f}' for k, v in list(m.items())[:2])}" if m else ""),
+                link={"page": "model", "id": name})
+        keys = {(m.model_name, m.version) for m in mvs}
+        names = {m.model_name for m in mvs}
+        deps = [x for x in session.scalars(select(Deployment).where(Deployment.workspace_id == d.workspace_id)) if (x.model_name, x.version) in keys]
+        for x in deps:
+            live = x.status in ("active", "canary", "shadow")
+            add("deployment", x.created_at, f"Deployed {x.model_name} v{x.version} to {x.environment}",
+                status="done" if live else "inactive", by=who(x.created_by), detail=f"{x.strategy}, {x.traffic_pct}% of traffic; {x.status}",
+                link={"page": "deployment", "id": x.name or x.id})
+        mon = list(session.scalars(select(MonitorResult).where(MonitorResult.workspace_id == d.workspace_id, MonitorResult.model_name.in_(names))
+                                   .order_by(MonitorResult.checked_at.desc()).limit(200))) if names else []
+        if mon:
+            last = mon[0]
+            add("monitoring", last.checked_at, f"Monitored {last.model_name}: {len(mon)} check(s)",
+                status="warning" if last.alerts or last.retrain_recommended else "done",
+                detail=(f"latest drift {last.drift_share:.0%}" if last.drift_share is not None else "latest check")
+                + (f"; {len(last.alerts)} alert(s)" if last.alerts else "") + ("; retraining recommended" if last.retrain_recommended else ""))
+        incs = list(session.scalars(select(Incident).where(Incident.workspace_id == d.workspace_id, Incident.model_name.in_(names)))) if names else []
+        for i in incs:
+            add("monitoring", i.created_at, f"Incident INC-{i.id}: {i.title}", status="done" if i.status == "resolved" else "warning",
+                detail=f"{i.severity} · {i.status}", link={"page": "incident", "id": i.id})
+        # stages, in pipeline order, with a status and what to do next when nothing happened yet
+        order = [("data", "Data"), ("quality", "Quality"), ("analysis", "Analysis"), ("training", "Training"),
+                 ("models", "Models"), ("deployment", "Deployment"), ("monitoring", "Monitoring")]
+        nxt = {"analysis": "Open AutoBI to explore it, or build a dashboard", "training": "Train a model: AutoPilot, AutoML or Allocate compute",
+               "models": "Register the best model from a training run", "deployment": "Deploy a registered model",
+               "monitoring": "Monitoring starts once a model is deployed"}
+        stages = []
+        for key, title in order:
+            ev = [e for e in events if e["stage"] == key]
+            sts = {e["status"] for e in ev}
+            if not ev:
+                status = "none"
+            elif "running" in sts or "waiting" in sts:
+                status = "running" if "running" in sts else "waiting"
+            elif "warning" in sts:
+                status = "warning"                          # done, with something to look at
+            elif "done" in sts:
+                status = "done"                             # at least one success, even if other attempts failed
+            elif "failed" in sts:
+                status = "failed"
+            else:
+                status = "done"
+            stages.append({"key": key, "title": title, "status": status, "count": len(ev),
+                           "next": nxt.get(key) if not ev else None})
+        events.sort(key=lambda e: e["at"] or "")
+        return {"dataset": {"id": d.id, "name": d.name, "versions": len(versions), "latest": versions[-1].version,
+                            "rows": versions[-1].rows, "columns": versions[-1].columns},
+                "project": {"id": proj.id, "name": proj.name, "domain": proj.domain, "status": proj.status,
+                            "owner": who(proj.owner_id)} if proj else None,
+                "stages": stages, "events": events}
+
     # ── Data Studio ─────────────────────────────────────────────────────────
     @app.get("/api/studio/steps")
     def studio_steps(user: User = Depends(current_user)):
@@ -587,10 +781,14 @@ def add_platform_routes(app, deps: SimpleNamespace):
         blob = tar_directory(model_dir)
         manifest = json.loads((model_dir / "manifest.json").read_text(encoding="utf-8")) \
             if (model_dir / "manifest.json").exists() else {}
+        ds = s.get(Dataset, r.dataset_id) if r.dataset_id else None
+        # the same dataset reference every other run writer records, so the registry and lineage can name it
+        refs = [{"id": ds.id, "name": ds.name, "version": ds.version, "fingerprint": ds.fingerprint}] if ds else \
+            ([{"id": r.dataset_id}] if r.dataset_id else [])
         run = Run(workspace_id=ws.id, experiment=name, name=f"autopilot-{r.id[:8]}", status="finished",
                   params={k: goal.get(k) for k in ("target", "task", "metric", "time_budget", "include", "seed")},
                   metrics={f"test_{k}": v for k, v in (r.metrics or {}).items()}, tags={"autopilot_run": r.id},
-                  datasets=[r.dataset_id] if r.dataset_id else [], created_by=r.requested_by, ended_at=utcnow())
+                  datasets=refs, created_by=r.requested_by, ended_at=utcnow())
         s.add(run)
         s.flush()
         latest = s.scalar(select(func.max(ModelVersion.version)).where(ModelVersion.workspace_id == ws.id,

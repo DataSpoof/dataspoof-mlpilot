@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { BarChart3, CalendarClock, CheckCircle2, Clock, Code2, Copy, Cpu, Database, FileText, Filter, Hourglass, Layers, ListChecks,
   MoreHorizontal, Pause, Play, Plus, RefreshCw, RotateCcw, Search, Server, Settings2, Timer, Upload, Users, Wallet, XCircle,
   Zap } from "lucide-react";
@@ -12,6 +12,7 @@ import { Button, C, Card, DataTable, Donut, ErrorBox, KpiCard, KpiRow, KV, Legen
 import { Field, inputCls, Modal, Toast } from "../components/controls";
 
 export default function BatchJobs() {
+  const nav = useNavigate();   // in-app moves: a full page load would sign the tab in again and drop its state
   const { days } = useWorkspace();
   const [params] = useSearchParams();
   const [tab, setTab] = useState("all");
@@ -95,8 +96,8 @@ export default function BatchJobs() {
             </Card>
             <Card title="Quick Actions">
               <div className="grid grid-cols-5 gap-2 text-center text-[12.5px]">
-                {[[Upload, "Upload Data", () => (window.location.href = "/data-lake")], [Layers, "Use Template", () => setTab("scheduled")], [Code2, "API / SDK", () => window.open("/docs", "_blank")],
-                  [CalendarClock, "Schedule", () => setCreate("schedule")], [Settings2, "Settings", () => (window.location.href = "/compute/clusters")]].map(([I, l, fn]: any) => (
+                {[[Upload, "Upload Data", () => nav("/data-lake")], [Layers, "Use Template", () => setTab("scheduled")], [Code2, "API / SDK", () => window.open("/docs", "_blank")],
+                  [CalendarClock, "Schedule", () => setCreate("schedule")], [Settings2, "Settings", () => nav("/compute/clusters")]].map(([I, l, fn]: any) => (
                   <button key={l} onClick={fn} className="rounded-xl border border-line px-1 py-3 hover:border-brand-500"><I className="mx-auto mb-1 h-6 w-6 text-brand-600" />{l}</button>
                 ))}
               </div>

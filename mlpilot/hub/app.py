@@ -130,6 +130,21 @@ def _jsonable(obj) -> Any:
 _REQUEST: contextvars.ContextVar = contextvars.ContextVar("ac_hub_request", default=("", ""))
 
 
+def _preload_torch() -> None:
+    """Import PyTorch (when installed) before the first request. Several engines import it lazily, and while one
+    request thread is half-way through that import, SciPy's array-API checks in any other thread (A/B test
+    statistics, drift tests) see a partially initialised ``torch`` module and fail. Off with AC_HUB_PRELOAD=0."""
+    if os.environ.get("AC_HUB_PRELOAD", "1") == "0":
+        return
+    import importlib.util
+    if importlib.util.find_spec("torch") is None:
+        return
+    try:
+        import torch  # noqa: F401
+    except Exception:          # a broken install must not stop the Hub; the engines report it themselves
+        pass
+
+
 def create_app(*, database_url: str | None = None, artifact_root: str | None = None, oidc=None,
                group_roles: dict | None = None, max_artifact_mb: int | None = None, opa=None) -> FastAPI:
     """``opa``: an :class:`~mlpilot.hub.policy.OPAPolicy` (default: from ``AC_HUB_OPA_URL``)."""
@@ -141,6 +156,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
     max_bytes = int(max_artifact_mb or os.environ.get("AC_HUB_MAX_ARTIFACT_MB", "500")) * 1024 * 1024
     Session = init_db(database_url)
     store = ArtifactStore(artifact_root)
+    _preload_torch()
     verifier = oidc if oidc is not None else OIDCVerifier.from_env()
     from .policy import OPAPolicy, PolicyUnavailable
     opa = opa if opa is not None else OPAPolicy.from_env()
@@ -322,7 +338,8 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
         workspaces = {n: r for n, r in rows}
         if user.is_admin:
             workspaces = {w.name: "admin" for w in session.scalars(select(Workspace))}
-        return {**_jsonable(user), "workspaces": workspaces}
+        samples = sorted(n for n in session.scalars(select(Workspace.name).where(Workspace.sample.is_(True))) if n in workspaces)
+        return {**_jsonable(user), "workspaces": workspaces, "sample_workspaces": samples}
 
     @app.post("/api/tokens", status_code=201)
     def new_token(body: TokenIn, request: Request, user: User = Depends(current_user), session=Depends(db)):
