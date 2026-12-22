@@ -22,7 +22,7 @@ from .charts import compatible_types, materialize, recommend, validate_chart
 from .dashboard import Dashboard, auto_dashboard, check_alerts, data_quality, kpis, model_dashboard, render
 from .insights import Insight, summary
 from .insights import find as find_insights
-from .nl import SUGGESTIONS, ask, llm_enabled, parse
+from .nl import SUGGESTIONS, ask, llm_enabled, parse, suggestions_for
 from .query import QueryError, QueryResult, to_sql, validate
 from .query import run as run_query
 from .report import TEMPLATES, export, to_excel, to_html, to_pdf
@@ -30,7 +30,7 @@ from .report import build as build_report
 from .report import generate as generate_report
 from .semantic import KPI, Column, SemanticModel, format_value, infer
 
-__all__ = ["KPI", "SUGGESTIONS", "TEMPLATES", "Column", "Dashboard", "Insight", "QueryError", "QueryResult", "SemanticModel",
+__all__ = ["KPI", "SUGGESTIONS", "suggestions_for", "TEMPLATES", "Column", "Dashboard", "Insight", "QueryError", "QueryResult", "SemanticModel",
            "anomalies", "ask", "auto_dashboard", "build_report", "check_alerts", "compatible_types", "data_quality", "export",
            "find_insights", "forecast", "format_value", "generate_report", "geo", "infer", "kpis", "llm_enabled", "materialize",
            "model_dashboard", "parse", "recommend", "run_query", "render", "summary", "to_excel", "to_html", "to_pdf", "to_sql",

@@ -131,20 +131,90 @@ def _read_upload(name: str, blob: bytes) -> pl.DataFrame:
     return _numbers_with_gaps(pl.read_csv(buf, infer_schema_length=10_000, try_parse_dates=True))
 
 
-_GAP_MARKERS = ("", "-", "--", "?", "na", "n/a", "nan", "null", "none", "#n/a", "missing")
+from ..core.numbers import CURRENCY as _CURRENCY, GAP_MARKERS as _GAP_MARKERS  # noqa: E402
+# currency marks around amounts: "₹1,20,000", "Rs. 5,000", "INR 2500", "$1,200.50", "1,200 €"
+
+
+def _claim(run_dir: str) -> None:
+    """Record which process runs this AutoPilot run (see ``_owner_alive``)."""
+    import socket
+    try:
+        Path(run_dir).mkdir(parents=True, exist_ok=True)
+        (Path(run_dir) / "owner.json").write_text(json.dumps({"pid": os.getpid(), "host": socket.gethostname()}))
+    except OSError:
+        pass
+
+
+def _owner_alive(run_dir: str) -> bool:
+    """Whether the process that claimed a run may still be running it. Unknown cases count as alive (another host,
+    or no claim yet for a run another process just queued): only a run whose owner is certainly gone is recovered."""
+    import socket
+    f = Path(run_dir or ".") / "owner.json"
+    if not run_dir or not f.exists():
+        return False if run_dir and Path(run_dir).exists() else True
+    try:
+        o = json.loads(f.read_text())
+    except (OSError, ValueError):
+        return True
+    if o.get("host") != socket.gethostname():
+        return True
+    pid = int(o.get("pid") or 0)
+    if pid == os.getpid():
+        return False                                         # this process just started: its threads are new
+    try:
+        import psutil
+        return psutil.pid_exists(pid)
+    except ImportError:
+        return True
+
+
+def run_threads() -> int:
+    """Threads one training run may use for OpenMP/BLAS work. Runs share the Hub process (and the machine with
+    notebooks and other runs); unbounded, every run asks for all cores and their spin-waiting threads starve each
+    other: in an end-to-end test on a busy 12-core machine a 2-second model fit took over 10 minutes, and 3 seconds
+    with one thread. ``AC_HUB_RUN_THREADS`` sets it; otherwise a quarter of the cores, and one when the machine is
+    already busy (CPU above 60%)."""
+    env = os.environ.get("AC_HUB_RUN_THREADS", "").strip()
+    if env.isdigit() and int(env) > 0:
+        return int(env)
+    n = max(1, (os.cpu_count() or 2) // 4)
+    try:
+        import psutil
+        if psutil.cpu_percent(interval=0.5) > 60:
+            n = 1
+    except Exception:  # noqa: BLE001 - psutil is optional; the quarter-of-cores default stands
+        pass
+    return n
+
+
+def _thread_cap(n: int):
+    """Limit the calling thread's training to ``n`` threads: OpenMP/BLAS pools (threadpoolctl) and the ``n_jobs``
+    of models that manage their own threads (random forests, LightGBM, XGBoost)."""
+    import contextlib
+    from ..automl.models import limit_train_threads
+    stack = contextlib.ExitStack()
+    stack.enter_context(limit_train_threads(n))
+    try:
+        from threadpoolctl import threadpool_limits
+        stack.enter_context(threadpool_limits(limits=n))
+    except Exception:  # noqa: BLE001 - threadpoolctl missing: the n_jobs cap still applies
+        pass
+    return stack
 
 
 def _numbers_with_gaps(df: pl.DataFrame) -> pl.DataFrame:
     """A text column whose values are all numbers or empty-value markers ("-", "NA", "N/A", "?", …)
     becomes numeric, the markers missing values. One "-" in a spreadsheet shouldn't make a whole
-    column of amounts text. Columns with any other text are left as they are."""
+    column of amounts text. Thousands separators (Indian "1,20,000" too) and currency marks ("₹", "Rs.",
+    "INR", "$", "€", "£", a trailing "/-") are read as part of a number. Columns with any other text are
+    left as they are."""
     out = []
     for c, t in df.schema.items():
         if t != pl.String:
             continue
         s = df[c].str.strip_chars()
         gap = s.str.to_lowercase().is_in(list(_GAP_MARKERS))
-        num = s.str.replace_all(",", "").cast(pl.Float64, strict=False)
+        num = s.str.replace(_CURRENCY, "").str.strip_chars().str.replace_all(",", "").cast(pl.Float64, strict=False)
         real = s.is_not_null() & ~gap
         if real.sum() == 0 or (real & num.is_null()).any():
             continue                                         # nothing numeric, or genuine text: leave it
@@ -244,7 +314,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
 
     # ── overview ────────────────────────────────────────────────────────────
     @app.get("/api/workspaces/{ws_name}/overview")
-    def overview(ws_name: str, user: User = Depends(current_user), session=Depends(db)):
+    def overview(ws_name: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         count = lambda model, *where: session.scalar(select(func.count()).select_from(model).where(*where)) or 0  # noqa: E731
@@ -288,7 +358,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
     # ── projects ────────────────────────────────────────────────────────────
     @app.post("/api/workspaces/{ws_name}/projects", status_code=201)
     def create_project(ws_name: str, body: ProjectIn, request: Request, user: User = Depends(current_user),
-                       session=Depends(db)):
+                       session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
         if session.scalar(select(Project).where(Project.workspace_id == ws.id, Project.name == body.name)):
@@ -307,7 +377,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
         return jsonable(p)
 
     @app.get("/api/workspaces/{ws_name}/projects")
-    def list_projects(ws_name: str, user: User = Depends(current_user), session=Depends(db)):
+    def list_projects(ws_name: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         out = []
@@ -322,7 +392,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
         return out
 
     @app.get("/api/projects/{project_id}")
-    def get_project(project_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def get_project(project_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         p = project_row(session, user, project_id, "viewer")
         runs = list(session.scalars(select(AutopilotRun).where(AutopilotRun.project_id == p.id)
                                     .order_by(AutopilotRun.created_at.desc())))
@@ -335,7 +405,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
 
     @app.patch("/api/projects/{project_id}")
     def update_project(project_id: str, body: ProjectUpdate, request: Request, user: User = Depends(current_user),
-                       session=Depends(db)):
+                       session=Depends(db, scope="function")):
         p = project_row(session, user, project_id, "data_scientist")
         changes = body.model_dump(exclude_none=True)
         for k, v in changes.items():
@@ -349,7 +419,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
     # ── datasets ────────────────────────────────────────────────────────────
     @app.post("/api/workspaces/{ws_name}/datasets", status_code=201)
     def upload_dataset(ws_name: str, request: Request, file: UploadFile = File(...), name: str | None = Form(None),
-                       project_id: str | None = Form(None), user: User = Depends(current_user), session=Depends(db)):
+                       project_id: str | None = Form(None), user: User = Depends(current_user), session=Depends(db, scope="function")):
         import re
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
@@ -375,7 +445,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
 
     @app.get("/api/workspaces/{ws_name}/datasets")
     def list_datasets(ws_name: str, project_id: str | None = None, user: User = Depends(current_user),
-                      session=Depends(db)):
+                      session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         q = select(Dataset).where(Dataset.workspace_id == ws.id)
@@ -389,7 +459,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
         return sorted(latest.values(), key=lambda r: r["created_at"], reverse=True)
 
     @app.get("/api/datasets/{dataset_id}")
-    def get_dataset(dataset_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def get_dataset(dataset_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         d = dataset_row(session, user, dataset_id, "viewer")
         versions = list(session.scalars(select(Dataset).where(Dataset.workspace_id == d.workspace_id,
                                                               Dataset.name == d.name).order_by(Dataset.version)))
@@ -398,13 +468,13 @@ def add_platform_routes(app, deps: SimpleNamespace):
                                              "transform": v.transform, "parent_id": v.parent_id} for v in versions]}
 
     @app.get("/api/datasets/{dataset_id}/preview")
-    def preview_dataset(dataset_id: str, rows: int = 50, user: User = Depends(current_user), session=Depends(db)):
+    def preview_dataset(dataset_id: str, rows: int = 50, user: User = Depends(current_user), session=Depends(db, scope="function")):
         d = dataset_row(session, user, dataset_id, "viewer")
         df = load_frame(d).head(max(1, min(rows, 1000)))
         return {"columns": df.columns, "rows": json.loads(df.write_json())}
 
     @app.get("/api/datasets/{dataset_id}/compare/{other_id}")
-    def compare_datasets(dataset_id: str, other_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def compare_datasets(dataset_id: str, other_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         from ..quality.schema import compare_schemas
         a, b = dataset_row(session, user, dataset_id, "viewer"), dataset_row(session, user, other_id, "viewer")
         diff = compare_schemas(a.schema, b.schema)
@@ -413,7 +483,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
                 "quality": {"from": a.quality_score, "to": b.quality_score}}
 
     @app.get("/api/datasets/{dataset_id}/impact")
-    def dataset_impact(dataset_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def dataset_impact(dataset_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         """What depends on this dataset (any version): workflows, AutoPilot runs, models, deployments."""
         d = dataset_row(session, user, dataset_id, "viewer")
         ids = [v.id for v in session.scalars(select(Dataset).where(Dataset.workspace_id == d.workspace_id,
@@ -437,7 +507,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
 
     @app.put("/api/datasets/{dataset_id}/project")
     def set_dataset_project(dataset_id: str, body: DatasetProjectIn, request: Request, user: User = Depends(current_user),
-                            session=Depends(db)):
+                            session=Depends(db, scope="function")):
         """Put every version of a dataset in a project (or take it out)."""
         d = dataset_row(session, user, dataset_id, "data_scientist")
         p = None
@@ -453,7 +523,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
         return {"dataset": d.name, "versions": len(versions), "project": {"id": p.id, "name": p.name} if p else None}
 
     @app.get("/api/datasets/{dataset_id}/journey")
-    def dataset_journey(dataset_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def dataset_journey(dataset_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         """Everything that happened to a dataset after it arrived, across its versions: its project, the
         uploads and derived versions, quality, AutoBI, training (AutoPilot, AutoML, training jobs, goal plans,
         allocations), the models it produced, their deployments and monitoring. Stages and one timeline."""
@@ -665,7 +735,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
                 "duplicates": int(df.is_duplicated().sum()) if df.height else 0}
 
     @app.post("/api/datasets/{dataset_id}/studio/preview")
-    def studio_preview(dataset_id: str, body: StudioIn, user: User = Depends(current_user), session=Depends(db)):
+    def studio_preview(dataset_id: str, body: StudioIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         d = dataset_row(session, user, dataset_id, "viewer")
         df = load_frame(d).head(body.sample)
         try:
@@ -679,7 +749,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
 
     @app.post("/api/datasets/{dataset_id}/studio/save", status_code=201)
     def studio_save(dataset_id: str, body: StudioSave, request: Request, user: User = Depends(current_user),
-                    session=Depends(db)):
+                    session=Depends(db, scope="function")):
         d = dataset_row(session, user, dataset_id, "data_scientist")
         ws = session.get(Workspace, d.workspace_id)
         try:
@@ -710,7 +780,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
 
     @app.post("/api/workspaces/{ws_name}/workflows", status_code=201)
     def create_workflow(ws_name: str, body: WorkflowIn, request: Request, user: User = Depends(current_user),
-                        session=Depends(db)):
+                        session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
         goal, wf = _goal_and_plan(body.goal)
@@ -726,7 +796,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
         return {**jsonable(row), "yaml": goal.to_yaml(), "plan": wf.describe()}
 
     @app.get("/api/workspaces/{ws_name}/workflows")
-    def list_workflows(ws_name: str, user: User = Depends(current_user), session=Depends(db)):
+    def list_workflows(ws_name: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         rows = list(session.scalars(select(Workflow).where(Workflow.workspace_id == ws.id).order_by(Workflow.version)))
@@ -837,12 +907,41 @@ def add_platform_routes(app, deps: SimpleNamespace):
             s.commit()
             data = load_frame(ds) if ds else None
             run_dir = r.run_dir
+        _claim(run_dir)
         try:
-            res = orc_resume(run_dir, data=data, requested_by=requester) if resume else \
-                orc_run(goal, run_dir, data=data, requested_by=requester)
+            with _thread_cap(run_threads()):
+                res = orc_resume(run_dir, data=data, requested_by=requester) if resume else \
+                    orc_run(goal, run_dir, data=data, requested_by=requester)
             _sync(run_id, res)
         except Exception as exc:                      # an engine crash must not leave the run "running"
             _sync(run_id, error=f"{type(exc).__name__}: {exc}\n{traceback.format_exc()[-2000:]}")
+
+    def _recover_interrupted():
+        """At start-up: a run left "running" or "queued" whose owning process is gone (the Hub stopped, crashed or
+        was redeployed mid-run) is marked failed with the reason, instead of spinning in the Console forever."""
+        with Session() as s:
+            for r in s.scalars(select(AutopilotRun).where(AutopilotRun.status.in_(("running", "queued")))):
+                if _owner_alive(r.run_dir):
+                    continue
+                step = None
+                try:
+                    from ..orchestration import status as run_status
+                    st = run_status(r.run_dir)
+                    step = next((k for k, v in st.steps.items() if v.get("status") == "running"), None)
+                except Exception:  # noqa: BLE001 - no state yet: the run never started
+                    pass
+                r.status, r.updated_at = "failed", utcnow()
+                r.error = ("Interrupted: the Hub stopped while this run was in progress"
+                           + (f" (at step '{step}')" if step else "") + ". Start it again, or use Reproduce.")
+                ws = s.get(Workspace, r.workspace_id)
+                audit(s, "hub", "autopilot.interrupted", workspace=ws.name if ws else None, target=r.id,
+                      details={"step": step})
+            s.commit()
+
+    try:
+        _recover_interrupted()
+    except Exception:  # noqa: BLE001 - recovery must never stop the Hub from starting (e.g. tables not created yet)
+        __import__("logging").getLogger("mlpilot.hub").warning("couldn't check for interrupted AutoPilot runs", exc_info=True)
 
     def _start(run_id: str, *, resume: bool = False):
         if os.environ.get("AC_HUB_AUTOPILOT_SYNC") == "1":       # tests / single-shot servers
@@ -852,7 +951,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
                          name=f"autopilot-{run_id[:8]}").start()
 
     @app.post("/api/workspaces/{ws_name}/autopilot/plan")
-    def autopilot_plan(ws_name: str, body: PlanIn, user: User = Depends(current_user), session=Depends(db)):
+    def autopilot_plan(ws_name: str, body: PlanIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         from ..orchestration import GoalError, goal_from_text, plan
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
@@ -902,7 +1001,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
 
     @app.post("/api/workspaces/{ws_name}/autopilot/runs", status_code=202)
     def autopilot_run(ws_name: str, body: AutopilotIn, request: Request, user: User = Depends(current_user),
-                      session=Depends(db)):
+                      session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
         check_quota(session, ws.org_id, "max_runs_per_day")
@@ -931,7 +1030,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
 
     @app.get("/api/workspaces/{ws_name}/autopilot/runs")
     def autopilot_runs(ws_name: str, project_id: str | None = None, user: User = Depends(current_user),
-                       session=Depends(db)):
+                       session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         q = select(AutopilotRun).where(AutopilotRun.workspace_id == ws.id)
@@ -947,7 +1046,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
         return r
 
     @app.get("/api/autopilot/runs/{run_id}")
-    def autopilot_get(run_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def autopilot_get(run_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         r = autopilot_row(session, user, run_id, "viewer")
         events, report = [], None
         ev = Path(r.run_dir) / "events.jsonl"
@@ -961,7 +1060,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
                 "domain_report": dom.read_text(encoding="utf-8") if dom.exists() else None}
 
     @app.get("/api/autopilot/runs/{run_id}/manifest")
-    def autopilot_manifest(run_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def autopilot_manifest(run_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         r = autopilot_row(session, user, run_id, "viewer")
         mf = Path(r.run_dir) / "manifest.json"
         if not mf.exists():
@@ -970,7 +1069,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
 
     @app.post("/api/autopilot/runs/{run_id}/approve")
     def autopilot_approve(run_id: str, body: ApproveStepIn, request: Request, user: User = Depends(current_user),
-                          session=Depends(db)):
+                          session=Depends(db, scope="function")):
         from ..orchestration import approve as orc_approve
         r = autopilot_row(session, user, run_id, "approver")
         try:
@@ -987,7 +1086,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
         return {"approved": entry, "status": "resuming"}
 
     @app.post("/api/autopilot/runs/{run_id}/reproduce", status_code=202)
-    def autopilot_reproduce(run_id: str, request: Request, user: User = Depends(current_user), session=Depends(db)):
+    def autopilot_reproduce(run_id: str, request: Request, user: User = Depends(current_user), session=Depends(db, scope="function")):
         """Re-run the same goal on the same dataset version with the same seed; the new run's manifest
         records the same data fingerprint, so results can be compared."""
         r = autopilot_row(session, user, run_id, "data_scientist")
@@ -1000,7 +1099,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
 
     # ── experiments ─────────────────────────────────────────────────────────
     @app.get("/api/workspaces/{ws_name}/experiments")
-    def experiments(ws_name: str, user: User = Depends(current_user), session=Depends(db)):
+    def experiments(ws_name: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         out: dict = {}
@@ -1019,7 +1118,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
         return list(out.values())
 
     @app.get("/api/workspaces/{ws_name}/experiments/{name}/compare")
-    def compare_runs(ws_name: str, name: str, user: User = Depends(current_user), session=Depends(db)):
+    def compare_runs(ws_name: str, name: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         runs = list(session.scalars(select(Run).where(Run.workspace_id == ws.id, Run.experiment == name)
@@ -1033,7 +1132,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
     # ── deployments ─────────────────────────────────────────────────────────
     @app.post("/api/workspaces/{ws_name}/deployments", status_code=201)
     def create_deployment(ws_name: str, body: DeploymentIn, request: Request, user: User = Depends(current_user),
-                          session=Depends(db)):
+                          session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         mv = version_row(session, ws, body.model_name, body.version)
         authorize(session, user, ws, "approver" if body.environment == "production" else "data_scientist")
@@ -1067,7 +1166,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
         return jsonable(dep)
 
     @app.get("/api/workspaces/{ws_name}/deployments")
-    def list_deployments(ws_name: str, user: User = Depends(current_user), session=Depends(db)):
+    def list_deployments(ws_name: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         out = []
@@ -1089,7 +1188,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
         return d
 
     @app.post("/api/deployments/{dep_id}/promote")
-    def promote_deployment(dep_id: str, request: Request, user: User = Depends(current_user), session=Depends(db)):
+    def promote_deployment(dep_id: str, request: Request, user: User = Depends(current_user), session=Depends(db, scope="function")):
         """Canary / blue-green / shadow -> 100% live; the version it replaces is retired."""
         d = session.get(Deployment, dep_id)
         if d is None:
@@ -1111,7 +1210,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
         return jsonable(d)
 
     @app.post("/api/deployments/{dep_id}/rollback")
-    def rollback_deployment(dep_id: str, request: Request, user: User = Depends(current_user), session=Depends(db)):
+    def rollback_deployment(dep_id: str, request: Request, user: User = Depends(current_user), session=Depends(db, scope="function")):
         """Take this deployment out of service and bring back the version it replaced."""
         d = deployment_row(session, user, dep_id, "data_scientist")
         if d.status in ("retired", "rolled_back"):
@@ -1128,7 +1227,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
 
     # ── monitoring summary ──────────────────────────────────────────────────
     @app.get("/api/workspaces/{ws_name}/monitoring/summary")
-    def monitoring_summary(ws_name: str, user: User = Depends(current_user), session=Depends(db)):
+    def monitoring_summary(ws_name: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         rows = list(session.scalars(select(MonitorResult).where(MonitorResult.workspace_id == ws.id)
@@ -1170,7 +1269,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
         return out
 
     @app.get("/api/workspaces/{ws_name}/governance")
-    def governance(ws_name: str, user: User = Depends(current_user), session=Depends(db)):
+    def governance(ws_name: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         versions = list(session.scalars(select(ModelVersion).where(ModelVersion.workspace_id == ws.id,
@@ -1195,7 +1294,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
 
     @app.put("/api/workspaces/{ws_name}/policy")
     def set_policy(ws_name: str, body: PolicyIn, request: Request, user: User = Depends(current_user),
-                   session=Depends(db)):
+                   session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "admin")
         unknown = set(body.policy) - _POLICY_KEYS
@@ -1215,7 +1314,7 @@ def add_platform_routes(app, deps: SimpleNamespace):
 
     @app.put("/api/workspaces/{ws_name}/models/{model_name}/versions/{version}/risk")
     def set_risk(ws_name: str, model_name: str, version: int, body: RiskIn, request: Request,
-                 user: User = Depends(current_user), session=Depends(db)):
+                 user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "approver")
         mv = version_row(session, ws, model_name, version)

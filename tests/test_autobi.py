@@ -162,7 +162,7 @@ def test_forecast_and_anomaly_maths():
 
 def test_dashboard_render_and_editing(df, model):
     dash, m = bi.auto_dashboard(df, model=model)
-    assert dash.filters["time_range"] == {"period": "90d"} and dash.kpis == ["revenue", "orders", "customers", "aov"]
+    assert dash.filters["time_range"] == {"period": "90d"} and dash.kpis == ["revenue", "orders", "customers", "aov", "quantity"]
     view = bi.render(dash, df, m)
     hi = df["order_date"].max()
     s, ps = hi - dt.timedelta(days=89), hi - dt.timedelta(days=179)
@@ -570,3 +570,59 @@ def test_reports_draw_the_new_types(df, model):
     assert "Target" in [c.value for c in gauge_sheet[1]] or any("Target" == c.value for row in gauge_sheet.iter_rows() for c in row)
     pytest.importorskip("matplotlib")
     assert bi.to_pdf(rep)[:5] == b"%PDF-"
+
+
+def test_loan_data_kpis_name_amounts_honestly():
+    """A lender's data has no revenue: "Monthly_Income" is an applicant's salary (averaged) and "Loan_Amount" is
+    money lent, and both are nearly unique whole numbers that are measures, not IDs (found in an end-to-end test:
+    the overview showed "Total Revenue" as the sum of applicants' incomes, then dropped both columns as IDs)."""
+    import random
+    from mlpilot.autobi.semantic import default_kpis, infer
+    random.seed(1)
+    n = 1500
+    df = pl.DataFrame({"Application_ID": [f"LN{i:06d}" for i in range(n)], "row_no": list(range(1, n + 1)),
+                       "Monthly_Income": random.sample(range(18000, 300000), n),
+                       "Loan_Amount": random.sample(range(50000, 3000000), n),
+                       "Credit_Score": [random.randint(300, 900) for _ in range(n)],
+                       "Age": [random.randint(21, 65) for _ in range(n)],
+                       "Defaulted": [random.choice(["Yes", "No"]) for _ in range(n)]})
+    m = infer(df, target="Defaulted")
+    assert m.columns["row_no"].role == "identifier"
+    assert (m.columns["Monthly_Income"].role, m.columns["Monthly_Income"].agg) == ("measure", "mean")
+    assert (m.columns["Loan_Amount"].role, m.columns["Loan_Amount"].agg) == ("measure", "sum")
+    labels = [k.label for k in default_kpis(m)]
+    assert "Total Loan Amount" in labels and "Avg Monthly Income" in labels
+    assert not any("Revenue" in lab for lab in labels)
+    # sales data keeps its revenue
+    sales = infer(pl.DataFrame({"Sales_Amount": [float(x) for x in range(100, 160)], "Region": ["N", "S"] * 30}))
+    assert default_kpis(sales)[0].label == "Total Revenue"
+
+
+def test_dashboard_saved_with_an_outdated_kpi_still_renders():
+    """KPIs come from what the columns mean, which can change with new data or a newer MLPilot; a saved dashboard
+    naming a KPI the data no longer defines must still open (found in an end-to-end test: the page went blank)."""
+    from mlpilot.autobi.dashboard import Dashboard, render
+    from mlpilot.autobi.semantic import infer
+    df = pl.DataFrame({"Sales_Amount": [float(x) for x in range(100, 160)], "Region": ["N", "S"] * 30})
+    m = infer(df)
+    dash = Dashboard(name="Old", kpis=["mean_Credit_Score", m.kpis[0].id], tiles=[])
+    out = render(dash, df, m)
+    assert [c["id"] for c in out["kpis"]][0] == m.kpis[0].id and len(out["kpis"]) == 2
+    assert out["notices"] and "Rebuild" in out["notices"][0]
+
+
+def test_questions_about_a_monthly_column_are_not_read_as_trends():
+    """"Monthly Spend by City" groups by city; the "monthly" belongs to the column's name (found in an end-to-end
+    test: the question failed with "no date column, so there's no trend")."""
+    from mlpilot.autobi.nl import ask, suggestions_for
+    from mlpilot.autobi.semantic import infer
+    df = pl.DataFrame({"City": ["Pune", "Delhi", "Mumbai"] * 20, "Plan": ["Basic", "Plus", "Premium", "Basic"] * 15,
+                       "Monthly_Spend": [float(500 + i * 7) for i in range(60)], "Age": [20 + i % 40 for i in range(60)],
+                       "Churn": ["Yes", "No"] * 30})
+    m = infer(df, target="Churn")
+    a = ask("Monthly Spend by City", df, m, use_llm=False)
+    assert a["chart"]["type"] != "line" and "City" in str(a["chart"])
+    qs = suggestions_for(m)
+    assert qs[0] == "Monthly Spend by City" and not any("revenue" in q.lower() or "products" in q.lower() for q in qs)
+    for q in qs:                                    # every suggestion is a question the data can answer
+        assert ask(q, df, m, use_llm=False)["data"]

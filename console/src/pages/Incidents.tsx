@@ -74,23 +74,23 @@ export default function Incidents() {
       <div className="grid gap-4 xl:grid-cols-[1fr_340px]">
         <div className="min-w-0 space-y-4">
           {(tab === "overview") && (
-            <div className="grid gap-4 lg:grid-cols-[1.3fr_1.15fr_0.85fr]">
-              <Card title="Alerts Trend" action={<InlineLegend items={[{ label: "Critical", color: C.red }, { label: "High", color: C.orange }, { label: "Medium", color: "#facc15" }, { label: "Low", color: C.blue }]} />}>
+            <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1.15fr)_minmax(0,0.85fr)]">
+              <Card className="md:col-span-2 2xl:col-span-1" title="Alerts Trend" action={<InlineLegend items={[{ label: "Critical", color: C.red }, { label: "High", color: C.orange }, { label: "Medium", color: "#facc15" }, { label: "Low", color: C.blue }]} />}>
                 <AreaLines labels={d.trend.days.map(dayLabel)} height={170} series={[{ key: "low", label: "Low", color: C.blue }, { key: "medium", label: "Medium", color: "#facc15" },
                   { key: "high", label: "High", color: C.orange }, { key: "critical", label: "Critical", color: C.red }]} data={d.trend} />
               </Card>
               <Card title="Alerts by Category">
-                <div className="flex items-center gap-4">
+                <div className="flex flex-wrap items-center gap-4">
                   <Donut size={130} thickness={18} data={Object.entries(d.by_category).map(([c, v]) => ({ name: c, value: v as number, color: (CAT[c] || CAT.other).color }))}
                     center={<div><div className="text-[22px] font-bold leading-none">{catTotal}</div><div className="text-[12px] text-ink-700">Alerts</div></div>} />
-                  <Legend className="flex-1" items={Object.entries(d.by_category).sort((a: any, b: any) => b[1] - a[1]).map(([c, v]: any) => ({ label: (CAT[c] || CAT.other).label, color: (CAT[c] || CAT.other).color, value: `${Math.round((v / (catTotal || 1)) * 100)}% (${v})` }))} />
+                  <Legend className="min-w-[150px] flex-1" items={Object.entries(d.by_category).sort((a: any, b: any) => b[1] - a[1]).map(([c, v]: any) => ({ label: (CAT[c] || CAT.other).label, color: (CAT[c] || CAT.other).color, value: `${Math.round((v / (catTotal || 1)) * 100)}% (${v})` }))} />
                 </div>
               </Card>
               <Card title="Incident Status">
-                <div className="flex items-center gap-4">
+                <div className="flex flex-wrap items-center gap-4">
                   <Donut size={110} thickness={12} data={[{ name: "open", value: d.status.open, color: C.red }, { name: "ip", value: d.status.in_progress, color: C.blue }]}
                     center={<div><div className="text-[22px] font-bold leading-none">{d.status.total_open}</div><div className="text-[11.5px] text-ink-700">Incidents</div></div>} />
-                  <Legend className="flex-1" items={[{ label: "Open", color: C.red, value: d.status.open }, { label: "In Progress", color: C.blue, value: d.status.in_progress }, { label: `Resolved (${days}d)`, color: C.green, value: d.status.resolved }]} />
+                  <Legend className="min-w-[150px] flex-1" items={[{ label: "Open", color: C.red, value: d.status.open }, { label: "In Progress", color: C.blue, value: d.status.in_progress }, { label: `Resolved (${days}d)`, color: C.green, value: d.status.resolved }]} />
                 </div>
               </Card>
             </div>

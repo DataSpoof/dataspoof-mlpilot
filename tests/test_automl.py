@@ -181,3 +181,33 @@ def test_short_metric_names_are_accepted():
     for short, long in (("mae", "neg_mean_absolute_error"), ("rmse", "neg_root_mean_squared_error")):
         m = ac.AutoML("y", metric=short, time_budget=5, max_trials=1, include=["ridge"], cv=3, verbose=False).fit(df)
         assert m.metric_ == long
+
+
+def test_time_budget_holds_inside_a_slow_trial():
+    """A single trial used to overrun the budget (a LightGBM cross-validation took 1,836 s against 120 s): the
+    budget was checked only between trials. Models built during the search now stop growing at the deadline,
+    and the final model is a plain, picklable estimator."""
+    import pickle
+    import time
+
+    from sklearn.ensemble import RandomForestClassifier
+
+    from mlpilot.automl.models import _forest, train_deadline
+
+    X, y = make_classification(n_samples=4000, n_features=20, random_state=0)
+    with train_deadline(time.time() + 1.0):
+        forest = _forest("rf")({"n_estimators": 20000}, 0, True)
+        t = time.time()
+        forest.fit(X, y)
+        took = time.time() - t
+    assert took < 15, took
+    assert forest.stopped_at_deadline_ and len(forest.estimators_) < 20000
+    assert type(_forest("rf")({}, 0, True)) is RandomForestClassifier      # outside a search: the plain class
+    assert pickle.loads(pickle.dumps(forest)).predict(X[:5]).shape == (5,)
+
+    df = pl.DataFrame(X, schema=[f"x{i}" for i in range(20)]).with_columns(y=pl.Series(y.astype(str)))
+    t = time.time()
+    model = ac.AutoML("y", time_budget=3, cv=3, verbose=False).fit(df)
+    search = sum(tr["seconds"] for tr in model.trials_)
+    assert search < 30, f"search took {search:.0f}s on a 3 s budget"
+    assert "_Timed" not in repr(model.model_)                             # the final refit is the plain model

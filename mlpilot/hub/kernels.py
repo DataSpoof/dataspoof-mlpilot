@@ -8,8 +8,8 @@ notebook logs runs, registers models and reads datasets as that user, with that 
 
 Running code on the Hub machine is a deliberate choice of the operator: kernels start only when
 the Hub runs with ``AC_HUB_NOTEBOOKS=1`` (``AC_HUB_MAX_KERNELS``, ``AC_HUB_KERNELS_PER_USER`` and
-``AC_HUB_KERNEL_IDLE`` seconds bound them). Run the Hub in a container or a dedicated node pool
-when notebooks are on.
+``AC_HUB_KERNEL_IDLE`` seconds bound them). Each kernel is held to its own folder: in a bubblewrap
+sandbox on Linux, else by a guard in Python (``AC_HUB_KERNEL_SANDBOX``, see :mod:`mlpilot.hub.sandbox`).
 """
 
 from __future__ import annotations
@@ -27,6 +27,23 @@ import uuid
 from pathlib import Path
 
 log = logging.getLogger("mlpilot.hub.kernels")
+
+# Hub settings and credentials never reach user code: the database URL, storage and cloud keys, API keys, tokens.
+_SECRET_NAME = re.compile(r"(TOKEN|SECRET|PASSW|PASSPHRASE|CREDENTIAL|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|_KEY$|^KEY$|"
+                          r"AUTH|COOKIE|SESSION|DATABASE_URL|_DSN$|CONNECTION_STRING|SAS$)", re.I)
+_SECRET_PREFIX = ("AC_HUB_", "AWS_", "AZURE_", "GOOGLE_APPLICATION_CREDENTIALS", "GCP_", "VAULT_", "DATABRICKS_",
+                  "SNOWFLAKE_", "PGPASS", "MYSQL_PWD", "KUBECONFIG", "DOCKER_AUTH", "NPM_", "PYPI_", "TWINE_")
+
+
+def kernel_env(base, extra: dict) -> dict:
+    """The environment of a notebook or console kernel: the Hub's environment without anything secret-looking (by
+    name), plus ``extra`` (the user's own short-lived token, the workspace, kernel settings). An operator can let
+    named variables through with ``AC_HUB_KERNEL_ENV_ALLOW`` (comma-separated)."""
+    allow = {x.strip() for x in str(base.get("AC_HUB_KERNEL_ENV_ALLOW", "")).split(",") if x.strip()}
+    out = {k: v for k, v in base.items()
+           if k in allow or not (_SECRET_NAME.search(k) or k.upper().startswith(_SECRET_PREFIX))}
+    out.update(extra)
+    return out
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _KEEP = ("text/plain", "text/html", "text/markdown", "image/png", "image/jpeg", "image/svg+xml", "application/json")
 _MAX_TEXT = 200_000
@@ -37,12 +54,15 @@ def enabled() -> bool:
     return os.environ.get("AC_HUB_NOTEBOOKS") == "1"
 
 
-def _spec_dir() -> Path:
-    """A kernelspec that runs the Hub's own interpreter (so the kernel has mlpilot and its deps)."""
-    d = Path(tempfile.gettempdir()) / "mlpilot-kernelspec" / "mlpilot-python"
+def _spec_dir(name: str = "mlpilot-python") -> Path:
+    """A kernelspec that runs the Hub's own interpreter (so the kernel has mlpilot and its deps). In a sandbox a
+    signal can't reach the kernel, so interrupts go as messages."""
+    d = Path(tempfile.gettempdir()) / "mlpilot-kernelspec" / name
     d.mkdir(parents=True, exist_ok=True)
     spec = {"argv": [sys.executable, "-m", "ipykernel_launcher", "-f", "{connection_file}"],
             "display_name": "MLPilot (Python)", "language": "python"}
+    if name.endswith("-sandboxed"):
+        spec["interrupt_mode"] = "message"
     f = d / "kernel.json"
     if not f.exists() or json.loads(f.read_text()) != spec:
         f.write_text(json.dumps(spec))
@@ -80,6 +100,27 @@ def _clean(data: dict) -> dict:
     return out
 
 
+def _bwrap_manager():
+    from jupyter_client import KernelManager
+
+    class BwrapKernelManager(KernelManager):
+        """Starts the kernel inside bubblewrap, seeing only its own folder (see :mod:`mlpilot.hub.sandbox`)."""
+        sandbox_cwd = None
+
+        def format_kernel_cmd(self, extra_arguments=None):
+            from .sandbox import bwrap_argv
+            return bwrap_argv(super().format_kernel_cmd(extra_arguments), self.sandbox_cwd)
+    return BwrapKernelManager
+
+
+class _LazyBwrap:
+    def __call__(self, *a, **k):
+        return _bwrap_manager()(*a, **k)
+
+
+_BwrapKernelManager = _LazyBwrap()
+
+
 class KernelSession:
     def __init__(self, owner_id: str, workspace: str, key: str, env: dict, cwd: Path, on_close=None, startup: str | None = None):
         from jupyter_client import KernelManager
@@ -93,18 +134,27 @@ class KernelSession:
         self._queue: queue.Queue = queue.Queue()
         self._busy = False
         self._shell = threading.Lock()            # one reader of the shell channel at a time
+        from . import sandbox
         cwd.mkdir(parents=True, exist_ok=True)
+        cwd = cwd.resolve()
         self.cwd = cwd
-        ksm = KernelSpecManager(kernel_dirs=[str(_spec_dir())])
-        self.km = KernelManager(kernel_name="mlpilot-python", kernel_spec_manager=ksm)
+        self.sandbox = sandbox.mode()
+        name = "mlpilot-python-sandboxed" if self.sandbox == "bwrap" else "mlpilot-python"
+        ksm = KernelSpecManager(kernel_dirs=[str(_spec_dir(name))])
+        self.km = (_BwrapKernelManager if self.sandbox == "bwrap" else KernelManager)(
+            kernel_name=name, kernel_spec_manager=ksm)
+        self.km.sandbox_cwd = cwd
+        self.km.connection_file = str(cwd / f".kernel-{self.id[:12]}.json")     # inside the kernel's own folder
         if os.name != "nt":                       # Unix sockets in the working directory, not loopback TCP
             self.km.transport = "ipc"
             self.km.ip = str(cwd / f".kernel-{self.id[:12]}")
-        full_env = {**os.environ, **env, "PYTHONUNBUFFERED": "1", "MPLBACKEND": "module://matplotlib_inline.backend_inline"}
+        full_env = kernel_env(os.environ, {**env, "PYTHONUNBUFFERED": "1",
+                                           "MPLBACKEND": "module://matplotlib_inline.backend_inline"})
+        if self.sandbox != "off":
+            full_env.update(sandbox.kernel_env(cwd, self.sandbox))
         pkg_root = str(Path(__file__).resolve().parents[2])        # the kernel imports the same mlpilot as the Hub
-        full_env["PYTHONPATH"] = os.pathsep.join([pkg_root, *[p for p in full_env.get("PYTHONPATH", "").split(os.pathsep) if p]])
-        for k in ("AC_HUB_ADMIN_TOKEN", "AC_HUB_SECRET_KEY", "AC_HUB_OIDC_CLIENT_SECRET"):    # never hand Hub secrets to user code
-            full_env.pop(k, None)
+        full_env["PYTHONPATH"] = os.pathsep.join([*sandbox.pythonpath(self.sandbox), pkg_root,
+                                                  *[p for p in full_env.get("PYTHONPATH", "").split(os.pathsep) if p]])
         self.km.start_kernel(env=full_env, cwd=str(cwd))
         self.kc = self.km.blocking_client()
         self.kc.start_channels()
@@ -223,12 +273,15 @@ class KernelSession:
             return none
         try:
             msg_id = self.kc.complete(code, cursor)
-            deadline = time.time() + 3
+            # the first completion in a kernel loads Jedi and fills its cache (kept per user and workspace, in the
+            # kernel's folder), which can take several seconds on a busy machine: keep waiting until the deadline
+            # (it used to give up after the first quiet second, so the first Tab press showed nothing)
+            deadline = time.time() + 20
             while time.time() < deadline:
                 try:
-                    reply = self.kc.get_shell_msg(timeout=1)
+                    reply = self.kc.get_shell_msg(timeout=max(0.1, min(1.0, deadline - time.time())))
                 except queue.Empty:
-                    break
+                    continue
                 if reply.get("parent_header", {}).get("msg_id") == msg_id:
                     c = reply["content"]
                     return {"matches": c.get("matches", [])[:50], "cursor_start": c.get("cursor_start", cursor),
@@ -257,7 +310,8 @@ class KernelSession:
 
     def to_dict(self) -> dict:
         return {"id": self.id, "key": self.key, "workspace": self.workspace, "state": self.state,
-                "started_at": self.started_at, "last_used": self.last_used, "idle_seconds": round(time.time() - self.last_used)}
+                "started_at": self.started_at, "last_used": self.last_used, "idle_seconds": round(time.time() - self.last_used),
+                "sandbox": getattr(self, "sandbox", "off")}
 
 
 class KernelPool:

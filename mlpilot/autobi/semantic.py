@@ -216,12 +216,32 @@ def _parses_as_date(s: pl.Series) -> str | None:
     return None
 
 
+# Words that make "income" or "amount" something other than the business's revenue: a person's income
+# ("Monthly_Income", "Applicant_Income") and money owed or claimed ("Loan_Amount", "Claim_Amount", "EMI_Amount").
+_NOT_REVENUE = {"monthly", "annual", "yearly", "applicant", "coapplicant", "household", "personal", "family", "salary",
+                "loan", "claim", "claims", "debt", "emi", "deposit", "balance", "outstanding", "refund", "tax", "fine",
+                "penalty", "sanctioned", "disbursed", "limit", "credit", "mortgage", "overdue", "due", "borrowed"}
+
+
+def _dense_sequence(s: pl.Series, distinct: int) -> bool:
+    """Nearly unique whole numbers are row numbers or IDs when they run as a dense sequence (1001..2500); amounts
+    such as income or loan size are nearly unique too but spread over a wide range, and are measures."""
+    v = s.drop_nulls()
+    if v.len() == 0:
+        return False
+    span = float(v.max()) - float(v.min()) + 1
+    return span > 0 and distinct / span >= 0.5
+
+
 def _business(toks: list[str]) -> str | None:
     ts = set(toks)
     for meaning, words in _BUSINESS.items():
         if ts & words:
             # "order_value" is revenue, not an order id; "customer_age" is not a customer id
             if meaning in ("order_id", "customer_id") and not (ts & _ID_TAIL or len(toks) == 1):
+                continue
+            # "Sales_Amount" and "Total_Income" are revenue; "Loan_Amount" and "Monthly_Income" are not
+            if meaning == "revenue" and not (ts & (words - {"amount", "income", "value"})) and ts & _NOT_REVENUE:
                 continue
             return meaning
     return None
@@ -260,7 +280,8 @@ def infer(df: pl.DataFrame, *, target: str | None = None, currency: str | None =
         elif s.dtype.is_numeric():
             is_int = s.dtype.is_integer()
             id_like = bool(ts & _ID_TAIL) or business in ("order_id", "customer_id")
-            if id_like or (is_int and distinct > 0.95 * n and n > 50 and business not in _SUM_BUSINESS):
+            if id_like or (is_int and distinct > 0.95 * n and n > 50 and business not in _SUM_BUSINESS
+                           and _dense_sequence(s, distinct)):
                 role, agg, fmt = "identifier", "count_distinct", "text"
             elif "year" in ts and is_int:
                 role, fmt = "dimension", "text"
@@ -268,7 +289,9 @@ def infer(df: pl.DataFrame, *, target: str | None = None, currency: str | None =
                 role, fmt = "dimension", "text"                 # flags (0/1) and small codes group, not sum
             else:
                 role = "measure"
-                mean_like = bool(ts & _MEAN_WORDS) or business in ("price", "discount")
+                # a person's income or salary is averaged ("Avg Monthly Income"); a business's income is revenue
+                mean_like = bool(ts & _MEAN_WORDS) or business in ("price", "discount") or (
+                    business is None and bool(ts & {"income", "salary", "wage", "wages", "ctc"}))
                 agg = "sum" if (business in _SUM_BUSINESS and not mean_like) else ("mean" if mean_like else "sum")
                 if business in ("revenue", "profit", "cost", "price"):
                     fmt = "currency"
@@ -356,6 +379,12 @@ def default_kpis(model: SemanticModel) -> list[KPI]:
         c = model.business(b)
         if c is not None and c.role == "measure" and c is not main:
             out.append(KPI(b, lab, c.name, c.agg, format=c.format, good=good))
+    # few headline numbers: add the averages people look at (price, age, rating …), so a dashboard has 4–5 cards
+    taken = {k.column for k in out}
+    from .charts import ranked_measures
+    extra = [c for c in ranked_measures(model) if c is not main and c.name not in taken and c.distinct > 2]
+    for c in extra[:max(0, 5 - len(out))]:
+        out.append(KPI(("avg_" + re.sub(r"\W+", "_", c.name).strip("_").lower())[:60], f"Avg {c.label}", c.name, "mean", format=c.format))
     return out
 
 

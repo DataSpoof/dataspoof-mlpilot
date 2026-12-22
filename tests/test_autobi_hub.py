@@ -47,7 +47,7 @@ def test_overview_query_and_semantic_layer(hub):
     o = c.post(f"{W}/overview", json={"dataset_id": ds}, headers=H(T["carol"]))
     assert o.status_code == 200, o.text
     o = o.json()
-    assert [k["label"] for k in o["view"]["kpis"]] == ["Total Revenue", "Orders", "Customers", "Avg Order Value"]
+    assert [k["label"] for k in o["view"]["kpis"]] == ["Total Revenue", "Orders", "Customers", "Avg Order Value", "Units Sold"]
     assert o["view"]["tiles"][0]["type"] == "line" and o["quality"]["rows"] == df.height and o["view"]["insights"]
     assert o["currency"] is None and o["kpis"][0]["id"] == "revenue"
     # the semantic layer: currency for everyone, a KPI everyone shares
@@ -308,3 +308,50 @@ def test_raw_and_cleaned_dashboards(hub):
     assert from_clean["cleaned"]["id"] == out["cleaned"]["id"] and from_clean["raw"]["id"] == out["raw"]["id"]
     vers = c.get("/api/workspaces/other/datasets", headers=H(T["root"])).json()
     assert sum(1 for x in vers if x.get("name") == "orders") <= 2
+    # a version cleaned by an older pipeline is cleaned again, and the cleaned dashboard moves to the new version
+    from mlpilot.hub.db import Dataset
+    with c.app.state.Session() as s:
+        old = s.get(Dataset, out["cleaned"]["dataset"]["id"])
+        old.transform = [x for x in old.transform if x["step"] != "fix_category_typos"]
+        s.commit()
+    redo = c.post(f"{W}/dashboards/raw-and-cleaned", json={"dataset_id": raw_id}, headers=H(T["root"])).json()
+    assert redo["report"] and redo["created"] == [] and redo["cleaned"]["id"] == out["cleaned"]["id"]
+    assert redo["cleaned"]["dataset"]["version"] == 3
+    moved = c.get(f"/api/autobi/dashboards/{out['cleaned']['id']}", headers=H(T["root"])).json()
+    assert moved["data_stage"]["data"]["version"] == 3 and "fix_category_typos" in moved["data_stage"]["steps"] and moved["view"]["kpis"]
+
+
+def test_uploading_the_same_data_again_moves_its_dashboards_forward(hub):
+    """An end-to-end test uploaded one file six times and was left with six pairs of identical dashboards: each
+    upload is a new version, and dashboards were looked up on that version only."""
+    c, H, T, _, _, _, df, _ = hub
+    W = "/api/workspaces/other/autobi"
+
+    def upload(frame):
+        buf = io.BytesIO()
+        frame.write_parquet(buf)
+        r = c.post("/api/workspaces/other/datasets", files={"file": ("m.parquet", buf.getvalue(), "application/octet-stream")},
+                   data={"name": "monthly"}, headers=H(T["root"]))
+        assert r.status_code == 201, r.text
+        return r.json()["id"]
+
+    first = c.post(f"{W}/dashboards/raw-and-cleaned", json={"dataset_id": upload(df.head(800))}, headers=H(T["root"])).json()
+    assert first["created"] == ["raw", "cleaned"]
+    v2 = upload(df.head(1200))                                     # next month's file, same dataset name
+    second = c.post(f"{W}/dashboards/raw-and-cleaned", json={"dataset_id": v2}, headers=H(T["root"]))
+    assert second.status_code == 201, second.text
+    second = second.json()
+    assert second["created"] == [] and second["moved"] == ["raw", "cleaned"]
+    assert second["raw"]["id"] == first["raw"]["id"] and second["cleaned"]["id"] == first["cleaned"]["id"]
+    assert second["raw"]["dataset"]["id"] == v2
+    names = [x["name"] for x in c.get(f"{W}/dashboards", headers=H(T["root"])).json()
+             if x["name"].startswith("Monthly")]
+    assert sorted(names) == ["Monthly: Cleaned data", "Monthly: Raw data"]
+    raw = c.get(f"/api/autobi/dashboards/{first['raw']['id']}", headers=H(T["root"])).json()
+    assert raw["data_stage"]["data"]["rows"] == 1200 and raw["view"]["kpis"]
+    vers = c.get(f"/api/autobi/dashboards/{first['raw']['id']}/versions", headers=H(T["root"])).json()
+    assert any("moved to monthly" in (v.get("note") or "") for v in vers)
+    # asking for a differently named pair still makes a new one
+    named = c.post(f"{W}/dashboards/raw-and-cleaned", json={"dataset_id": upload(df.head(900)), "name": "Board pack"},
+                   headers=H(T["root"])).json()
+    assert named["created"] == ["raw", "cleaned"] and named["raw"]["name"] == "Board pack: Raw data"

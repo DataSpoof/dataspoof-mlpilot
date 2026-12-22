@@ -254,7 +254,7 @@ def add_autobi_routes(app, d):
         return AuthError(422, str(exc.args[0] if exc.args else exc))
 
     @app.get("/api/workspaces/{ws_name}/autobi/datasets")
-    def bi_datasets(ws_name: str, user: User = Depends(current_user), session=Depends(db)):
+    def bi_datasets(ws_name: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         latest = (select(Dataset.name, func.max(Dataset.version).label("v")).where(Dataset.workspace_id == ws.id)
@@ -265,17 +265,17 @@ def add_autobi_routes(app, d):
                  "quality_score": r.quality_score, "created_at": iso(r.created_at)} for r in rows if r.status != "archived"]
 
     @app.get("/api/workspaces/{ws_name}/autobi/datasets/{dataset_id}/model")
-    def bi_model(ws_name: str, dataset_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def bi_model(ws_name: str, dataset_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         ds, df, m = data(session, ws, dataset_id)
         return {"dataset": {"id": ds.id, "name": ds.name, "version": ds.version, "rows": ds.rows}, "columns": m.describe(),
                 "kpis": [k.__dict__ for k in m.kpis], "currency": m.currency, "target": m.target, "row_filters": m.row_filters,
                 "time": m.time.name if m.time else None, "settings": settings_of(session, ws, ds),
-                "suggestions": list(bi.SUGGESTIONS), "ai": bi.llm_enabled()}
+                "suggestions": bi.suggestions_for(m), "ai": bi.llm_enabled()}
 
     @app.put("/api/workspaces/{ws_name}/autobi/datasets/{dataset_id}/model")
-    def bi_model_set(ws_name: str, dataset_id: str, body: ModelSettingsIn, user: User = Depends(current_user), session=Depends(db)):
+    def bi_model_set(ws_name: str, dataset_id: str, body: ModelSettingsIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         role = authorize(session, user, ws, "data_scientist")
         ds = ds_row(session, ws, dataset_id)
@@ -314,7 +314,7 @@ def add_autobi_routes(app, d):
 
     # ---- interactive analysis --------------------------------------------------------------------------------
     @app.post("/api/workspaces/{ws_name}/autobi/overview")
-    def bi_overview(ws_name: str, body: OverviewIn, user: User = Depends(current_user), session=Depends(db)):
+    def bi_overview(ws_name: str, body: OverviewIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         ds, df, m = data(session, ws, body.dataset_id)
@@ -326,10 +326,10 @@ def add_autobi_routes(app, d):
         return {"dashboard": dash.to_dict(), "view": view, "dataset": {"id": ds.id, "name": ds.name, "version": ds.version,
                                                                       "rows": ds.rows, "quality_score": ds.quality_score},
                 "quality": bi.data_quality(df), "fields": m.describe(), "kpis": [k.__dict__ for k in m.kpis],
-                "suggestions": list(bi.SUGGESTIONS), "ai": bi.llm_enabled(), "currency": m.currency}
+                "suggestions": bi.suggestions_for(m), "ai": bi.llm_enabled(), "currency": m.currency}
 
     @app.post("/api/workspaces/{ws_name}/autobi/query")
-    def bi_query(ws_name: str, body: QueryIn, user: User = Depends(current_user), session=Depends(db)):
+    def bi_query(ws_name: str, body: QueryIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         _, df, m = data(session, ws, body.dataset_id)
@@ -339,7 +339,7 @@ def add_autobi_routes(app, d):
             raise bad_request(exc) from None
 
     @app.post("/api/workspaces/{ws_name}/autobi/render")
-    def bi_render(ws_name: str, body: RenderIn, user: User = Depends(current_user), session=Depends(db)):
+    def bi_render(ws_name: str, body: RenderIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         _, df, m = data(session, ws, body.dataset_id)
@@ -350,7 +350,7 @@ def add_autobi_routes(app, d):
             raise bad_request(exc) from None
 
     @app.post("/api/workspaces/{ws_name}/autobi/ask")
-    def bi_ask(ws_name: str, body: AskIn, user: User = Depends(current_user), session=Depends(db)):
+    def bi_ask(ws_name: str, body: AskIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         ds, df, m = data(session, ws, body.dataset_id)
@@ -467,7 +467,7 @@ def add_autobi_routes(app, d):
     @app.get("/api/workspaces/{ws_name}/autobi/dashboards")
     def bi_dashboards(ws_name: str, folder: str | None = None, q: str | None = None, owner: str | None = None,
                       sort: str = Query(default="modified", pattern="^(modified|name|created)$"),
-                      user: User = Depends(current_user), session=Depends(db)):
+                      user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         role = role_in(session, user, ws)
         rows = [x for x in session.scalars(select(BIDashboard).where(BIDashboard.workspace_id == ws.id)) if visible(x, user, role)]
@@ -492,7 +492,7 @@ def add_autobi_routes(app, d):
         return [card(session, x, user, role) for x in rows]
 
     @app.get("/api/workspaces/{ws_name}/autobi/folders")
-    def bi_folders(ws_name: str, user: User = Depends(current_user), session=Depends(db)):
+    def bi_folders(ws_name: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         role = role_in(session, user, ws)
         rows = [x for x in session.scalars(select(BIDashboard).where(BIDashboard.workspace_id == ws.id)) if visible(x, user, role)]
@@ -511,7 +511,7 @@ def add_autobi_routes(app, d):
                 "owners": [{"id": k, **(v or {})} for k, v in owners.items()]}
 
     @app.post("/api/workspaces/{ws_name}/autobi/folders", status_code=201)
-    def bi_folder_new(ws_name: str, body: FolderIn, user: User = Depends(current_user), session=Depends(db)):
+    def bi_folder_new(ws_name: str, body: FolderIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
         name = body.name.strip()
@@ -525,7 +525,7 @@ def add_autobi_routes(app, d):
         return {"name": name}
 
     @app.post("/api/workspaces/{ws_name}/autobi/dashboards", status_code=201)
-    def bi_dashboard_new(ws_name: str, body: DashboardIn, user: User = Depends(current_user), session=Depends(db)):
+    def bi_dashboard_new(ws_name: str, body: DashboardIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
         ds, df, m = data(session, ws, body.dataset_id)
@@ -546,7 +546,7 @@ def add_autobi_routes(app, d):
         return card(session, row, user, "data_scientist")
 
     @app.post("/api/workspaces/{ws_name}/autobi/dashboards/raw-and-cleaned", status_code=201)
-    def bi_raw_and_cleaned(ws_name: str, body: RawCleanIn, user: User = Depends(current_user), session=Depends(db)):
+    def bi_raw_and_cleaned(ws_name: str, body: RawCleanIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         """Clean a dataset with the default pipeline and build two dashboards: one on the raw data, one on the cleaned data.
 
         Given a cleaned version, it uses that and its raw parent. A cleaning run already saved for the raw version is
@@ -555,18 +555,21 @@ def add_autobi_routes(app, d):
         ws = workspace(session, ws_name)
         role = authorize(session, user, ws, "data_scientist") or role_in(session, user, ws)
         src = ds_row(session, ws, body.dataset_id)
-        report = None
-        if data_stage(src) == "cleaned" and src.parent_id:
+        report, stale = None, None
+        steps = dashboard_cleaning_steps()
+        own = data_stage(src) == "cleaned" and src.parent_id and not (src.source or "").startswith("autoclean:")
+        if own:                                     # a version the user cleaned themselves: use it as it is
             raw, clean = ds_row(session, ws, src.parent_id), src
         else:
-            raw = src
+            raw = ds_row(session, ws, src.parent_id) if data_stage(src) == "cleaned" and src.parent_id else src
             tag = f"autoclean:{raw.name}:v{raw.version}"
             clean = session.scalar(select(Dataset).where(Dataset.workspace_id == ws.id, Dataset.parent_id == raw.id,
                                                          Dataset.source == tag).order_by(Dataset.version.desc()))
+            if clean is not None and [x.get("step") for x in (clean.transform or [])] != [x["step"] for x in steps]:
+                stale, clean = clean, None          # cleaned with an older pipeline: clean again
             if clean is None:
                 from mlpilot.core import Pipeline
                 _, df_raw, _ = data(session, ws, raw.id)
-                steps = dashboard_cleaning_steps()
                 try:
                     pipe = Pipeline(steps, verbose=False)
                     out = pipe.fit_transform(df_raw)
@@ -579,22 +582,69 @@ def add_autobi_routes(app, d):
                 audit(session, who(user), "dataset.cleaned", workspace=ws.name, target=f"{clean.name}:v{clean.version}",
                       details={"from": f"{raw.name}:v{raw.version}", "steps": [x["step"] for x in steps]})
         base = (body.name or "").strip() or pretty_name(raw.name)
-        made, created = {}, []
+        made, created, moved = {}, [], []
+
+        def describe(kind: str, ds: Dataset) -> str:
+            return (f"The data as uploaded ({ds.name} v{ds.version}): {ds.rows:,} rows, {ds.columns} columns, before any cleaning."
+                    if kind == "raw" else
+                    f"The data after automated cleaning ({ds.name} v{ds.version}, from v{raw.version}): {ds.rows:,} rows, "
+                    f"{ds.columns} columns. Missing values filled, duplicates removed, misspelt categories corrected, text and numbers "
+                    "repaired, extreme outliers capped.")
+
+        def move(x: BIDashboard, kind: str, ds: Dataset, old: Dataset | None, df, m) -> None:
+            """Point a dashboard at a newer version of its data. Its layout stays if it still fits the data (else it
+            is laid out afresh); the previous layout is kept as a version to restore."""
+            x.dataset_id, x.description = ds.id, describe(kind, ds)
+            spec = {**(x.spec or {}), "description": x.description}
+            try:
+                view = bi.render(bi.Dashboard.from_dict(spec), df, m, with_insights=False)
+            except (QueryError, KeyError, ValueError):
+                fresh, _ = bi.auto_dashboard(df, model=m, name=x.name)
+                spec = {**fresh.to_dict(), "name": x.name, "description": x.description}
+                view = bi.render(bi.Dashboard.from_dict(spec), df, m, with_insights=False)
+            frm = f"{old.name} v{old.version}" if old is not None else "an earlier version"
+            push_version(x, spec, user, f"moved to {ds.name} v{ds.version} (from {frm})")
+            x.snapshot = snapshot(view)
+            x.updated_at = x.last_refreshed_at = utcnow()
+            audit(session, who(user), "autobi.dashboard.updated", workspace=ws.name, target=x.name,
+                  details={"id": x.id, "dataset": f"{ds.name}:v{ds.version}",
+                           "from": f"{old.name}:v{old.version}" if old is not None else None})
+
+        if stale is not None:                       # move the cleaned dashboards on the old version to the new one
+            _, df_new, m_new = data(session, ws, clean.id)
+            for x in session.scalars(select(BIDashboard).where(BIDashboard.dataset_id == stale.id)):
+                if "cleaned data" in (x.tags or []):
+                    move(x, "cleaned", clean, stale, df_new, m_new)
+            session.flush()
         for kind, ds in (("raw", raw), ("cleaned", clean)):
             tagname = f"{kind} data"
+            title = f"{base}: {'Raw' if kind == 'raw' else 'Cleaned'} data"
             have = [x for x in session.scalars(select(BIDashboard).where(BIDashboard.dataset_id == ds.id))
                     if tagname in (x.tags or []) and visible(x, user, role)]
             if have:
                 made[kind] = max(have, key=lambda x: aware(x.updated_at))
                 continue
+            # A new upload of the same data (a new version of the dataset): carry the dashboards made for an earlier
+            # version forward instead of adding another pair next to them. Only ones this user may edit, and only
+            # when no other name was asked for.
+            earlier = [(x, o) for x, o in session.execute(
+                           select(BIDashboard, Dataset).join(Dataset, Dataset.id == BIDashboard.dataset_id)
+                           .where(BIDashboard.workspace_id == ws.id, Dataset.workspace_id == ws.id,
+                                  Dataset.name == ds.name, Dataset.version < ds.version)).all()
+                       if tagname in (x.tags or []) and visible(x, user, role) and can_edit(x, user, role)
+                       and (not (body.name or "").strip() or x.name == title[:150])]
+            if earlier:
+                x, old = max(earlier, key=lambda p: (p[1].version, aware(p[0].updated_at)))
+                _, df, m = data(session, ws, ds.id)
+                move(x, kind, ds, old, df, m)
+                session.flush()
+                made[kind] = x
+                moved.append(kind)
+                continue
             _, df, m = data(session, ws, ds.id)
-            title = f"{base}: {'Raw' if kind == 'raw' else 'Cleaned'} data"
             dash, _ = bi.auto_dashboard(df, model=m, name=title)
             spec = dash.to_dict()
-            desc = (f"The data as uploaded ({ds.name} v{ds.version}): {ds.rows:,} rows, {ds.columns} columns, before any cleaning."
-                    if kind == "raw" else
-                    f"The data after automated cleaning ({ds.name} v{ds.version}, from v{raw.version}): {ds.rows:,} rows, "
-                    f"{ds.columns} columns. Missing values filled, duplicates removed, text and numbers repaired, extreme outliers capped.")
+            desc = describe(kind, ds)
             row = BIDashboard(workspace_id=ws.id, dataset_id=ds.id, name=title[:150], description=desc, folder=body.folder or None,
                               tags=[tagname], spec={**spec, "name": title[:150], "description": desc}, owner_id=user.id, access=body.access)
             view = bi.render(bi.Dashboard.from_dict(row.spec), df, m, with_insights=False)
@@ -607,10 +657,10 @@ def add_autobi_routes(app, d):
             created.append(kind)
         session.commit()
         return {"raw": card(session, made["raw"], user, role), "cleaned": card(session, made["cleaned"], user, role),
-                "created": created, "before": facts(raw), "after": facts(clean), "report": report}
+                "created": created, "moved": moved, "before": facts(raw), "after": facts(clean), "report": report}
 
     @app.get("/api/autobi/dashboards/{dash_id}")
-    def bi_dashboard(dash_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def bi_dashboard(dash_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         dash, ws, role = get_dash(session, dash_id, user)
         _, df, m = data(session, ws, dash.dataset_id)
         try:
@@ -619,10 +669,10 @@ def add_autobi_routes(app, d):
             view = {"error": str(exc)}
         return {**card(session, dash, user, role), "spec": dash.spec, "view": view, "fields": m.describe(),
                 "data_stage": stage_info(session, dash, user, role),
-                "kpis": [k.__dict__ for k in m.kpis], "currency": m.currency}
+                "kpis": [k.__dict__ for k in m.kpis], "currency": m.currency, "suggestions": bi.suggestions_for(m)}
 
     @app.post("/api/autobi/dashboards/{dash_id}/view")
-    def bi_dashboard_view(dash_id: str, body: dict, user: User = Depends(current_user), session=Depends(db)):
+    def bi_dashboard_view(dash_id: str, body: dict, user: User = Depends(current_user), session=Depends(db, scope="function")):
         dash, ws, _ = get_dash(session, dash_id, user)
         _, df, m = data(session, ws, dash.dataset_id)
         try:
@@ -631,7 +681,7 @@ def add_autobi_routes(app, d):
             raise bad_request(exc) from None
 
     @app.patch("/api/autobi/dashboards/{dash_id}")
-    def bi_dashboard_patch(dash_id: str, body: DashboardPatch, user: User = Depends(current_user), session=Depends(db)):
+    def bi_dashboard_patch(dash_id: str, body: DashboardPatch, user: User = Depends(current_user), session=Depends(db, scope="function")):
         dash, ws, role = get_dash(session, dash_id, user, edit=True)
         changed = []
         if body.spec is not None:
@@ -671,7 +721,7 @@ def add_autobi_routes(app, d):
         return card(session, dash, user, role)
 
     @app.post("/api/autobi/dashboards/{dash_id}/tiles", status_code=201)
-    def bi_dashboard_tile(dash_id: str, body: TileIn, user: User = Depends(current_user), session=Depends(db)):
+    def bi_dashboard_tile(dash_id: str, body: TileIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         dash, ws, role = get_dash(session, dash_id, user, edit=True)
         _, df, m = data(session, ws, dash.dataset_id)
         d0 = bi.Dashboard.from_dict(dash.spec)
@@ -687,7 +737,7 @@ def add_autobi_routes(app, d):
         return {"tile_id": tid, "version": dash.version}
 
     @app.post("/api/autobi/dashboards/{dash_id}/star")
-    def bi_dashboard_star(dash_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def bi_dashboard_star(dash_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         dash, _, _ = get_dash(session, dash_id, user)
         s = set(dash.starred_by or [])
         s.symmetric_difference_update({user.id})
@@ -696,7 +746,7 @@ def add_autobi_routes(app, d):
         return {"starred": user.id in s}
 
     @app.post("/api/autobi/dashboards/{dash_id}/duplicate", status_code=201)
-    def bi_dashboard_dup(dash_id: str, body: DuplicateIn, user: User = Depends(current_user), session=Depends(db)):
+    def bi_dashboard_dup(dash_id: str, body: DuplicateIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         dash, ws, _ = get_dash(session, dash_id, user)
         authorize(session, user, ws, "data_scientist")
         name = body.name or f"Copy of {dash.name}"[:150]
@@ -711,7 +761,7 @@ def add_autobi_routes(app, d):
         return card(session, row, user, "data_scientist")
 
     @app.delete("/api/autobi/dashboards/{dash_id}")
-    def bi_dashboard_delete(dash_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def bi_dashboard_delete(dash_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         dash, ws, role = get_dash(session, dash_id, user)
         if dash.owner_id != user.id and ROLES.get(role, 0) < ROLES["admin"]:
             raise AuthError(403, "Only the owner or an admin can delete a dashboard")
@@ -721,14 +771,14 @@ def add_autobi_routes(app, d):
         return {"deleted": dash_id}
 
     @app.get("/api/autobi/dashboards/{dash_id}/versions")
-    def bi_dashboard_versions(dash_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def bi_dashboard_versions(dash_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         dash, _, _ = get_dash(session, dash_id, user)
         return [{"version": h["version"], "current": h["version"] == dash.version, "at": h.get("at"),
                  "tiles": len((h.get("spec") or {}).get("tiles", [])), "by": person(session, h.get("by")), "note": h.get("note")}
                 for h in reversed(history_of(dash))]
 
     @app.post("/api/autobi/dashboards/{dash_id}/restore")
-    def bi_dashboard_restore(dash_id: str, body: RestoreIn, user: User = Depends(current_user), session=Depends(db)):
+    def bi_dashboard_restore(dash_id: str, body: RestoreIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         dash, ws, role = get_dash(session, dash_id, user, edit=True)
         old = next((h for h in history_of(dash) if h["version"] == body.version), None)
         if old is None:
@@ -739,6 +789,31 @@ def add_autobi_routes(app, d):
         dash.updated_at = utcnow()
         audit(session, who(user), "autobi.dashboard.restored", workspace=ws.name, target=dash.name,
               details={"id": dash.id, "from_version": body.version, "version": dash.version})
+        session.commit()
+        return card(session, dash, user, role)
+
+    @app.post("/api/autobi/dashboards/{dash_id}/rebuild")
+    def bi_dashboard_rebuild(dash_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
+        """Lay the dashboard out again with the current automatic design: KPIs and charts picked afresh from the data.
+
+        The name, description, default filters and alert rules stay; the old layout is kept as a version to restore.
+        """
+        dash, ws, role = get_dash(session, dash_id, user, edit=True)
+        _, df, m = data(session, ws, dash.dataset_id)
+        fresh, _ = bi.auto_dashboard(df, model=m, name=dash.name)
+        old = dash.spec or {}
+        kpi_ids = {k.id for k in m.kpis}
+        spec = {**fresh.to_dict(), "name": dash.name, "description": old.get("description") or dash.description or "",
+                "filters": old.get("filters") or fresh.filters, "alerts": [a for a in old.get("alerts") or [] if a.get("kpi") in kpi_ids]}
+        try:
+            spec = bi.Dashboard.from_dict(spec).validate(m).to_dict()
+        except (QueryError, KeyError, ValueError, TypeError):     # old default filters no longer fit the data
+            spec = validated_spec({**spec, "filters": fresh.filters}, m)
+        push_version(dash, spec, user, "rebuilt with the automatic layout")
+        dash.snapshot = snapshot(bi.render(bi.Dashboard.from_dict(spec), df, m, with_insights=False))
+        dash.updated_at = dash.last_refreshed_at = utcnow()
+        audit(session, who(user), "autobi.dashboard.rebuilt", workspace=ws.name, target=dash.name,
+              details={"id": dash.id, "version": dash.version, "tiles": len(spec["tiles"]), "kpis": len(spec["kpis"])})
         session.commit()
         return card(session, dash, user, role)
 
@@ -759,7 +834,7 @@ def add_autobi_routes(app, d):
         return view
 
     @app.post("/api/autobi/dashboards/{dash_id}/refresh")
-    def bi_dashboard_refresh(dash_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def bi_dashboard_refresh(dash_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         dash, ws, _ = get_dash(session, dash_id, user)
         view = refresh(session, dash, ws, who(user))
         session.commit()
@@ -767,7 +842,7 @@ def add_autobi_routes(app, d):
 
     # ---- reports -------------------------------------------------------------------------------------------
     @app.get("/api/workspaces/{ws_name}/autobi/templates")
-    def bi_templates(ws_name: str, user: User = Depends(current_user), session=Depends(db)):
+    def bi_templates(ws_name: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         return [{"id": k, **v} for k, v in bi.TEMPLATES.items()] + [{"id": "model", "name": "Model performance",
@@ -815,7 +890,7 @@ def add_autobi_routes(app, d):
                        "summary": ((r.content or {}).get("summary") or {}).get("source")})
 
     @app.get("/api/workspaces/{ws_name}/autobi/reports")
-    def bi_reports(ws_name: str, user: User = Depends(current_user), session=Depends(db)):
+    def bi_reports(ws_name: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         rows = session.scalars(select(BIReport).where(BIReport.workspace_id == ws.id).order_by(BIReport.created_at.desc())).all()
@@ -827,7 +902,7 @@ def add_autobi_routes(app, d):
                                           "failed": sum(r.status == "failed" for r in rows)}}
 
     @app.post("/api/workspaces/{ws_name}/autobi/reports", status_code=201)
-    def bi_report_new(ws_name: str, body: ReportIn, user: User = Depends(current_user), session=Depends(db)):
+    def bi_report_new(ws_name: str, body: ReportIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
         dataset_id = body.dataset_id
@@ -862,12 +937,12 @@ def add_autobi_routes(app, d):
         return r, ws
 
     @app.get("/api/autobi/reports/{rid}")
-    def bi_report(rid: str, user: User = Depends(current_user), session=Depends(db)):
+    def bi_report(rid: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         r, _ = get_report(session, rid, user)
         return {**report_row(session, r, user), "content": r.content}
 
     @app.patch("/api/autobi/reports/{rid}")
-    def bi_report_patch(rid: str, body: ReportPatch, user: User = Depends(current_user), session=Depends(db)):
+    def bi_report_patch(rid: str, body: ReportPatch, user: User = Depends(current_user), session=Depends(db, scope="function")):
         r, ws = get_report(session, rid, user, "data_scientist")
         if body.name is not None:
             r.name = body.name
@@ -883,14 +958,14 @@ def add_autobi_routes(app, d):
         return report_row(session, r, user)
 
     @app.post("/api/autobi/reports/{rid}/run")
-    def bi_report_run(rid: str, user: User = Depends(current_user), session=Depends(db)):
+    def bi_report_run(rid: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         r, _ = get_report(session, rid, user, "data_scientist")
         run_report(session, r, who(user))
         session.commit()
         return report_row(session, r, user)
 
     @app.delete("/api/autobi/reports/{rid}")
-    def bi_report_delete(rid: str, user: User = Depends(current_user), session=Depends(db)):
+    def bi_report_delete(rid: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         r, ws = get_report(session, rid, user, "data_scientist")
         if r.created_by != user.id and ROLES.get(authorize(session, user, ws, "viewer"), 0) < ROLES["approver"]:
             raise AuthError(403, "Only the report's author or an approver can delete it")
@@ -901,7 +976,7 @@ def add_autobi_routes(app, d):
 
     @app.get("/api/autobi/reports/{rid}/export")
     def bi_report_export(rid: str, format: str = Query(default="html", pattern="^(html|xlsx|pdf|json)$"),
-                         user: User = Depends(current_user), session=Depends(db)):
+                         user: User = Depends(current_user), session=Depends(db, scope="function")):
         r, ws = get_report(session, rid, user)
         if not r.content:
             raise AuthError(409, "This report hasn't been generated" + (f": {r.error}" if r.error else ""))
@@ -950,7 +1025,7 @@ def add_autobi_routes(app, d):
     d.tick_hooks.append(run_due_reports)
 
     @app.post("/api/workspaces/{ws_name}/autobi/reports/run-due")
-    def bi_reports_due(ws_name: str, user: User = Depends(current_user), session=Depends(db)):
+    def bi_reports_due(ws_name: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "approver")
         ws_id = ws.id
@@ -959,7 +1034,7 @@ def add_autobi_routes(app, d):
 
     # ---- model performance --------------------------------------------------------------------------------
     @app.get("/api/workspaces/{ws_name}/autobi/models")
-    def bi_models(ws_name: str, user: User = Depends(current_user), session=Depends(db)):
+    def bi_models(ws_name: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         rows = session.scalars(select(ModelVersion).where(ModelVersion.workspace_id == ws.id)
@@ -976,7 +1051,7 @@ def add_autobi_routes(app, d):
 
     @app.get("/api/workspaces/{ws_name}/autobi/models/{model_name}")
     def bi_model_dashboard(ws_name: str, model_name: str, version: int | None = None, user: User = Depends(current_user),
-                           session=Depends(db)):
+                           session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         versions = session.scalars(select(ModelVersion).where(ModelVersion.workspace_id == ws.id, ModelVersion.model_name == model_name)

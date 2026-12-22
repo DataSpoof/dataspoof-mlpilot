@@ -32,6 +32,43 @@ DEFAULT_MODEL = "claude-opus-5-5"
 SUGGESTIONS = ("Top products by revenue", "Revenue by region", "Monthly growth", "Detect anomalies",
                "Forecast next 3 months", "Customer segments")
 
+
+def suggestions_for(model: SemanticModel, limit: int = 6) -> list[str]:
+    """Example questions written from this data's own columns ("Loan Amount by City", "Average Credit Score by
+    Defaulted"), so the first thing someone clicks on a loan dashboard isn't "Top products by revenue"."""
+    measures = sorted(model.measures(), key=lambda c: c is not model.primary_measure)
+    dims = sorted((c for c in model.dimensions() if c.members),
+                  key=lambda c: (c.role != "geo", c.role == "target", len(c.members)))
+    if not measures or not dims:
+        return list(SUGGESTIONS)
+    main = measures[0]
+
+    def by(m, d):
+        return f"{'Average ' if m.agg == 'mean' else ''}{m.label} by {d.label}"
+
+    out = [by(main, dims[0])]
+    many = next((d for d in dims[1:] if len(d.members) > 2), None)
+    if many is not None:
+        out.append(f"Top 5 {many.label} by {main.label}")
+    target = next((c for c in dims if c.role == "target"), None)
+    other = next((c for c in measures[1:] if c.agg == "mean"), None)
+    if target is not None and other is not None:
+        out.append(f"Average {other.label} by {target.label}")
+    if model.time is not None:
+        out += [f"{main.label} trend", "Forecast next 3 months", "Detect anomalies"]
+    place = next((d for d in dims if d.role == "geo" and len(d.members) >= 2), None)
+    if place is not None:
+        out.append(f"Compare {place.members[0]} vs {place.members[1]}")
+    for d in dims[1:]:
+        if len(out) >= limit:
+            break
+        if by(main, d) not in out:
+            out.append(by(main, d))
+    return list(dict.fromkeys(out))[:limit]
+
+_INTENT_WORD = re.compile(r"\b(daily|weekly|monthly|quarterly|yearly|annual|annually|top|best|share|growth|trend|"
+                          r"target|goal|quota|spread|split|mix|forecast|outlook)\b")
+
 _INTENTS = [
     # a chart named in the question wins
     ("map", r"\bmaps?\b|\bgeographic(?:al)?ly\b"),
@@ -409,7 +446,14 @@ def parse(question: str, model: SemanticModel, df=None) -> dict:
     """The rule parser: question -> chart dict (not yet validated)."""
     q = " ".join(question.lower().replace("’", "'").split())
     words = tokens(q)
-    intent = next((name for name, pat in _INTENTS if re.search(pat, q)), None)
+    # a column named with an intent word ("Monthly Income", "Top Speed", "Market Share") is the column, not the
+    # intent: "monthly income by city" groups by city ("monthly income trend" is still a trend)
+    qi = q
+    for c in sorted(model.columns.values(), key=lambda c: -len(c.label)):
+        for lab in {c.label.lower(), c.name.lower(), c.name.lower().replace("_", " ")}:
+            if len(lab) > 3 and " " in lab.replace("_", " ") and lab in qi and _INTENT_WORD.search(lab.replace("_", " ")):
+                qi = qi.replace(lab, " ")
+    intent = next((name for name, pat in _INTENTS if re.search(pat, qi)), None)
     if intent == "gauge" and not re.search(r"\bgauge", q) and any(c in model for c in ("target", "goal", "quota")):
         intent = next((name for name, pat in _INTENTS[9:] if re.search(pat, q)), None)  # "target" is a column here
     named_measures = sorted((c for c in model.measures() if all(w in words for w in tokens(c.name)) or c.label.lower() in q),
@@ -426,8 +470,8 @@ def parse(question: str, model: SemanticModel, df=None) -> dict:
         measure = {"kpi": "customers"}
     m = measure or default_m or {"column": "*", "agg": "count"}
     t = model.time
-    grain = next((_GRAIN_WORDS[w] for w in words if w in _GRAIN_WORDS and re.search(
-        r"\b(daily|weekly|monthly|quarterly|yearly|annual|annually|by (day|week|month|quarter|year)|per (day|week|month|quarter|year))\b", q)), None)
+    grain = next((_GRAIN_WORDS[w] for w in tokens(qi) if w in _GRAIN_WORDS and re.search(
+        r"\b(daily|weekly|monthly|quarterly|yearly|annual|annually|by (day|week|month|quarter|year)|per (day|week|month|quarter|year))\b", qi)), None)
     tr = _find_time(q, model)
     compare_filter = None
     n_match = re.search(r"\b(?:top|bottom|best|worst|first|last)\s+(\d{1,3})\b", q)

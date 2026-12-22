@@ -19,7 +19,7 @@ export type Field = { name: string; label: string; role: string; business?: stri
   distinct: number; null_pct: number; dtype: string; members?: (string | number)[] | null };
 export type Filters = { filters?: { column: string; op: string; value: any }[]; time_range?: Record<string, any> | null };
 export type View = { name: string; description?: string; filters: Filters; currency?: string | null; kpis: KpiCard[];
-  spark_periods: string[]; tiles: Tile[]; alerts: any[]; insights?: Insight[];
+  spark_periods: string[]; tiles: Tile[]; alerts: any[]; insights?: Insight[]; notices?: string[]; error?: string;
   period: { label: string; start?: string; end?: string; compare_label?: string | null } };
 export type Answer = { question: string; chart: Chart; data: TileData; answer: string; source: string; intent?: string;
   warnings: string[]; sql?: string; explanation?: string; types: string[] };

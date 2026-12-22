@@ -36,16 +36,26 @@ def model_inputs(model, df: pl.DataFrame) -> pl.DataFrame:
     if not expected:
         return df
     df = df.select([c for c in df.columns if c in expected])
-    # JSON / CSV can't tell 22 from 22.0: give numeric columns their training dtype back.
+    # JSON / CSV can't tell 22 from 22.0: give numeric columns their training dtype back. Amounts sent as text
+    # ("1,20,000", "₹5,00,000", "Rs. 75,000/-", "NA") are read the way the Hub reads them at upload, so a model
+    # trained on cleaned numbers can score the raw rows people actually have.
     prep = getattr(model, "preprocess_", None)
     schema = getattr(prep, "input_schema_", None) or {}
     if schema:
+        from ..core.numbers import parse_number_text
         from ..core.pipeline import _parse_dtype
         casts = []
         for c, t in df.schema.items():
             want = _parse_dtype(schema[c]) if c in schema else None
-            if want is not None and t != want and (t.is_numeric() or t == pl.Null) and want.is_numeric():
+            if want is None or t == want or not want.is_numeric():
+                continue
+            if t.is_numeric() or t == pl.Null:
                 casts.append(pl.col(c).cast(want, strict=False))
+            elif t == pl.String:
+                num = parse_number_text(df[c])
+                if want.is_integer():
+                    num = num.round(0)
+                casts.append(num.cast(want, strict=False).alias(c))
         if casts:
             df = df.with_columns(casts)
     return df

@@ -34,7 +34,7 @@ from .core import Pipeline, Step, register_step
 
 __all__ = [
     "DropColumns", "ConvertNumericText", "ParseDates", "Impute", "ClipOutliers",
-    "RemoveOutliers", "LogTransformSkewed", "Scale", "GroupRareCategories",
+    "RemoveOutliers", "LogTransformSkewed", "Scale", "FixCategoryTypos", "GroupRareCategories",
     "EncodeCategorical", "DropDuplicates", "DropCollinear",
     "default_cleaning_pipeline", "DEFAULT_CLEANING_STEPS",
 ]
@@ -84,6 +84,26 @@ def _learn_fences(df, columns, method, k, lower_q, upper_q) -> dict:
 
 # ── column-level steps ───────────────────────────────────────────────────────
 
+_ID_TOKENS = {"id", "ids", "key", "code", "no", "nr", "num", "number", "uuid", "guid", "ref", "sku", "serial", "account",
+              "acct", "phone", "mobile", "pincode", "pin", "zip", "zipcode", "postcode", "aadhaar", "pan", "ssn", "index", "idx"}
+
+
+def _integer_id_like(s: pl.Series, name: str, n_unique: int) -> bool:
+    """A nearly-unique whole-number column is an identifier only if its name says so ("Customer_ID", "AccountNo",
+    "sku") or its values run as a dense sequence (row numbers, 1001..2200). Amounts such as income, loan size or
+    price are nearly unique as well, but spread over a wide range, and are features (an end-to-end test on loan
+    data lost Monthly_Income and Loan_Amount to the old "95% unique" rule)."""
+    import re
+    tokens = {t.lower() for t in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+", str(name))}
+    if tokens & _ID_TOKENS:
+        return True
+    v = s.drop_nulls()
+    if v.len() == 0:
+        return False
+    span = float(v.max()) - float(v.min()) + 1
+    return span > 0 and n_unique / span >= 0.5
+
+
 @register_step
 class DropColumns(Step):
     """Learn which columns to drop (mostly missing, constant, ID-like, duplicated) and drop them."""
@@ -120,6 +140,8 @@ class DropColumns(Step):
                 from .quality.profile import semantic_type
                 if dtype == pl.String and semantic_type(s, c) == "text":
                     continue
+                if dtype.is_integer() and not _integer_id_like(s, c, n_unique):
+                    continue                        # amounts (income, loan, price) are unique too, not IDs
                 reasons[c] = f"ID-like ({n_unique / n:.0%} unique)"
         if p["drop_duplicate_columns"]:
             buckets: dict = {}
@@ -436,6 +458,110 @@ class Scale(Step):
 
 # ── categories ───────────────────────────────────────────────────────────────
 
+def _typo_target(rare: str, commons: list, min_ratio: float):
+    """The common category ``rare`` is a misspelling of, or None when it isn't clearly one.
+
+    Matches ignore case and stray spaces; "Ba" → "Bad" (a cut-off word) and "Medim" → "Medium" (a letter
+    dropped or swapped) both count. Values with digits are codes ("A1" vs "A10"), so they are never changed,
+    and a value that is about as close to two categories is left alone.
+    """
+    import difflib
+    r = " ".join(str(rare).split()).lower()
+    if len(r) < 2 or any(ch.isdigit() for ch in r):
+        return None
+    scored = []
+    for c in commons:
+        cl = " ".join(str(c).split()).lower()
+        if len(cl) < 2 or any(ch.isdigit() for ch in cl):
+            continue
+        if cl == r:
+            return c
+        ratio = difflib.SequenceMatcher(None, r, cl).ratio()
+        if (cl.startswith(r) or r.startswith(cl)) and min(len(r), len(cl)) / max(len(r), len(cl)) >= 0.5:
+            ratio = max(ratio, min_ratio)
+        if ratio >= min_ratio:
+            scored.append((ratio, c))
+    if not scored:
+        return None
+    scored.sort(key=lambda x: -x[0])
+    if len(scored) > 1 and scored[0][0] - scored[1][0] < 0.05:
+        return None
+    return scored[0][1]
+
+
+def _one_edit(a: str, b: str) -> bool:
+    """True when ``a`` and ``b`` (case and spaces ignored) differ by exactly one added, dropped, changed or swapped
+    letter: "Salried" / "Salaried", "Self-emplyed" / "Self-employed". "Male" / "Female" (two letters) is not."""
+    a, b = " ".join(a.split()).lower(), " ".join(b.split()).lower()
+    if a == b or abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        diff = [i for i in range(len(a)) if a[i] != b[i]]
+        return len(diff) == 1 or (len(diff) == 2 and diff[1] == diff[0] + 1
+                                  and a[diff[0]] == b[diff[1]] and a[diff[1]] == b[diff[0]])
+    short, long_ = (a, b) if len(a) < len(b) else (b, a)
+    i = next((k for k in range(len(short)) if short[k] != long_[k]), len(short))
+    return short[i:] == long_[i + 1:]
+
+
+@register_step
+class FixCategoryTypos(Step):
+    """Correct rare misspellings of a column's common categories: "Ba" → "Bad", "Goo" → "Good", "medium" → "Medium".
+
+    A value is rare when it is under ``min_frequency`` of the column; it is corrected only to a category at least
+    five times as common that it clearly misspells (see ``_typo_target``). A misspelling one clerk types every day
+    can pass 1%, so values up to ``max_typo_frequency`` are corrected too, but only when they are one letter away
+    from a category at least ten times as common ("Salried" → "Salaried"; never "Male" → "Female"). Everything
+    else is left as it is, so run it before ``group_rare_categories``.
+    """
+
+    name = "fix_category_typos"
+
+    def __init__(self, *, min_frequency=0.01, max_typo_frequency=0.05, min_ratio=0.8, max_unique=100, columns=None,
+                 fit_only=None):
+        super().__init__(fit_only=fit_only, min_frequency=min_frequency, max_typo_frequency=max_typo_frequency,
+                         min_ratio=min_ratio, max_unique=max_unique, columns=columns)
+
+    def _fit(self, df):
+        p, fixes = self.params, {}
+        for c in _cols(df, p["columns"], _is_text):
+            s = df[c].drop_nulls().cast(pl.String)
+            if s.len() == 0 or (p["columns"] is None and s.n_unique() > p["max_unique"]):
+                continue
+            if p["columns"] is None and df.schema[c] == pl.String:
+                from .quality.profile import semantic_type
+                if semantic_type(s, c) == "text":
+                    continue
+            counts = dict(s.value_counts().iter_rows())
+            floor = p["min_frequency"] * s.len()
+            commons = [v for v, n in sorted(counts.items(), key=lambda x: -x[1]) if n >= floor]
+            mapping = {}
+            ceiling = (p.get("max_typo_frequency") or 0) * s.len()
+            for v, n in counts.items():
+                if n < floor:
+                    t = _typo_target(v, [x for x in commons if counts[x] >= 5 * n], p["min_ratio"])
+                elif n < ceiling and len(str(v).strip()) >= 5 and not any(ch.isdigit() for ch in str(v)):
+                    near = [x for x in commons if x != v and counts[x] >= 10 * n and _one_edit(str(v), str(x))]
+                    t = near[0] if len(near) == 1 else None
+                else:
+                    continue
+                if t is not None and t != v:
+                    mapping[v] = t
+            if mapping:
+                fixes[c] = mapping
+        return {"fixes": fixes}
+
+    def _transform(self, df):
+        exprs = []
+        for c, mapping in self.state_["fixes"].items():
+            if c not in df.columns or not _is_text(df.schema[c]):
+                continue
+            dtype = df.schema[c]
+            col = pl.col(c).cast(pl.String).replace(mapping)
+            exprs.append((col if dtype == pl.String else col.cast(dtype)).alias(c))
+        return df.with_columns(exprs) if exprs else df
+
+
 @register_step
 class GroupRareCategories(Step):
     """Learn each column's common categories; rare and unseen values become ``other_label``."""
@@ -563,6 +689,7 @@ DEFAULT_CLEANING_STEPS = [
     ("drop_columns", {"max_missing": 0.6}),
     ("impute", {"numeric": "median", "categorical": "mode", "add_indicators": True,
                 "indicator_min_missing": 0.05}),
+    ("fix_category_typos", {"min_frequency": 0.01}),
     ("group_rare_categories", {"min_frequency": 0.01}),
     ("clip_outliers", {"k": 3.0}),
     ("drop_collinear", {"threshold": 0.95}),
@@ -575,7 +702,7 @@ def default_cleaning_pipeline(name: str = "automated-cleaning", *, on_schema_mis
 
     Steps: fix missing-value placeholders → normalise text → repair numbers/dates stored as
     text → drop duplicate rows (training only) → drop useless columns → impute (+ "was
-    missing" flags for columns ≥5% missing) → group rare categories → cap extreme outliers
+    missing" flags for columns ≥5% missing) → fix misspelled categories → group rare categories → cap extreme outliers
     (3×IQR) → drop near-duplicate numeric columns.
 
     Override a step by name: ``clip_outliers=False`` removes it,

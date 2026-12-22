@@ -148,7 +148,7 @@ def add_deployment_routes(app, d):
     @app.get("/api/workspaces/{ws_name}/console/deployments")
     def deployments_overview(ws_name: str, selected: str | None = None, environment: str | None = None, status: str | None = None,
                              q: str | None = None, page: int = 1, page_size: int = 10,
-                             user: User = Depends(current_user), session=Depends(db)):
+                             user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         now = utcnow()
@@ -234,13 +234,13 @@ def add_deployment_routes(app, d):
                 "uptime_pct": base["uptime_pct"]}
 
     @app.get("/api/deployments/{dep_id}/detail")
-    def get_deployment_detail(dep_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def get_deployment_detail(dep_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         x, ws = dep_row(session, user, dep_id, "viewer")
         return deployment_detail(session, ws, x.id)
 
     # ── deploy wizard ───────────────────────────────────────────────────────
     @app.get("/api/workspaces/{ws_name}/console/deploy/models")
-    def deployable_models(ws_name: str, user: User = Depends(current_user), session=Depends(db)):
+    def deployable_models(ws_name: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         rows = list(session.scalars(select(ModelVersion).where(ModelVersion.workspace_id == ws.id, ModelVersion.stage != "archived")
@@ -267,7 +267,7 @@ def add_deployment_routes(app, d):
         return sorted(out, key=lambda o: -(o["primary_metric"]["value"] if o["primary_metric"] else 0))
 
     @app.post("/api/workspaces/{ws_name}/console/deploy/checks")
-    def predeploy_checks(ws_name: str, body: ChecksIn, user: User = Depends(current_user), session=Depends(db)):
+    def predeploy_checks(ws_name: str, body: ChecksIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
         mv = mv_of(session, ws.id, body.model_name, body.version)
@@ -338,7 +338,7 @@ def add_deployment_routes(app, d):
         return {"checks": checks, "ready": all(c["ok"] for c in checks), "estimate": estimate(cfg)}
 
     @app.post("/api/workspaces/{ws_name}/console/deployments", status_code=201)
-    def deploy_model(ws_name: str, body: DeployIn, user: User = Depends(current_user), session=Depends(db)):
+    def deploy_model(ws_name: str, body: DeployIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "approver" if body.environment == "production" else "data_scientist")
         mv = mv_of(session, ws.id, body.model_name, body.version)
@@ -375,7 +375,7 @@ def add_deployment_routes(app, d):
 
     # ── lifecycle ───────────────────────────────────────────────────────────
     @app.post("/api/deployments/{dep_id}/action")
-    def deployment_action(dep_id: str, body: DeploymentAction, user: User = Depends(current_user), session=Depends(db)):
+    def deployment_action(dep_id: str, body: DeploymentAction, user: User = Depends(current_user), session=Depends(db, scope="function")):
         x, ws = dep_row(session, user, dep_id, "approver" if session.get(Deployment, dep_id) and
                         session.get(Deployment, dep_id).environment == "production" else "data_scientist")
         a, before = body.action, x.status
@@ -424,7 +424,7 @@ def add_deployment_routes(app, d):
         return {"id": x.id, "status": display_status(x)}
 
     @app.post("/api/deployments/{dep_id}/traffic")
-    def set_traffic(dep_id: str, body: TrafficIn, user: User = Depends(current_user), session=Depends(db)):
+    def set_traffic(dep_id: str, body: TrafficIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         x, ws = dep_row(session, user, dep_id, "approver" if session.get(Deployment, dep_id) and
                         session.get(Deployment, dep_id).environment == "production" else "data_scientist")
         cfg = dict(x.config or {})
@@ -441,7 +441,7 @@ def add_deployment_routes(app, d):
         return {"id": x.id, "traffic": cfg["traffic_strategy"], "traffic_pct": x.traffic_pct}
 
     @app.post("/api/deployments/{dep_id}/telemetry", status_code=202)
-    def push_telemetry(dep_id: str, body: TelemetryIn, user: User = Depends(current_user), session=Depends(db)):
+    def push_telemetry(dep_id: str, body: TelemetryIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         """Model servers report metric points and individual requests."""
         x, _ = dep_row(session, user, dep_id, "data_scientist")
         from ..db import MetricPoint
@@ -463,7 +463,7 @@ def add_deployment_routes(app, d):
     # ── releases ────────────────────────────────────────────────────────────
     @app.get("/api/workspaces/{ws_name}/console/releases")
     def releases_overview(ws_name: str, deployment: str | None = None, days: int = 30,
-                          user: User = Depends(current_user), session=Depends(db)):
+                          user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         now, start, prev = window(days)
@@ -546,7 +546,7 @@ def add_deployment_routes(app, d):
                                                                           PromotionRequest.status == "pending").count()
 
     @app.post("/api/deployments/{dep_id}/rollback-to")
-    def rollback_to(dep_id: str, body: dict, user: User = Depends(current_user), session=Depends(db)):
+    def rollback_to(dep_id: str, body: dict, user: User = Depends(current_user), session=Depends(db, scope="function")):
         """Roll the deployment back to an earlier version of the same deployment (the release history)."""
         x, ws = dep_row(session, user, dep_id, "data_scientist")
         target = session.get(Deployment, body.get("target_id"))

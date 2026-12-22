@@ -140,6 +140,18 @@ def _measure_ref(model: SemanticModel, col) -> dict:
     return {"kpi": k.id} if k else {"column": col.name, "agg": col.agg}
 
 
+_RANGE_WORDS = ("age", "tenure", "experience", "income", "salary", "price", "score", "rating", "duration", "distance", "weight")
+
+
+def ranked_measures(model: SemanticModel) -> list:
+    """Measures people usually look at in ranges or as averages (age, income, price …) first."""
+    def rank(c):
+        n = c.name.lower()
+        hit = next((i for i, w in enumerate(_RANGE_WORDS) if w in n), len(_RANGE_WORDS))
+        return (hit, c.agg != "mean", "Int" not in (c.dtype or ""))
+    return sorted(model.measures(), key=rank)
+
+
 def recommend(model: SemanticModel, df: pl.DataFrame | None = None, *, k: int = 8) -> list[dict]:
     """The ``k`` most useful charts for this data, scored and de-duplicated, best first."""
     lf = model.prepare(df) if df is not None else None
@@ -227,9 +239,41 @@ def recommend(model: SemanticModel, df: pl.DataFrame | None = None, *, k: int = 
             if kk.target:
                 add(0.83, "gauge", f"{kk.label} against target", f"{kk.label} has a target", {"measures": [{"kpi": kk.id}]})
         used = {c.name for c in (cat, prod, seg, chan) if c is not None} | {g.name for g in geos[:1]}
-        for i, d in enumerate([d for d in dims if d.name not in used and d.role == "dimension" and d.distinct <= 30][:3]):
-            add(0.62 - 0.04 * i, "bar", f"{plabel} by {d.label.lower()}", f"{d.label} has {d.distinct} values",
-                {"measures": [pm], "dimensions": [{"column": d.name}], "limit": 12})
+        share = additive(pm, model)
+        for i, d in enumerate([d for d in dims if d.name not in used and d.role == "dimension" and d.distinct <= 30][:4]):
+            if d.distinct <= 5 and share:           # a few values: a share of the whole reads best as a donut
+                add(0.64 - 0.04 * i, "donut", f"{plabel} by {d.label.lower()}", f"{d.label} has {d.distinct} values: each one's share",
+                    {"measures": [pm], "dimensions": [{"column": d.name}], "limit": 6, "others": True})
+            else:                                   # more: a ranked list, largest first
+                add(0.63 - 0.04 * i, "hbar", f"{plabel} by {d.label.lower()}", f"{d.label} has {d.distinct} values: ranked",
+                    {"measures": [pm], "dimensions": [{"column": d.name}], "limit": 10, "others": share})
+        # numbers people think of in ranges (age, price, income …): the measure across those ranges
+        ranged = [c for c in ranked_measures(model) if c.name != p.name and c.distinct > 12
+                  and any(x in (c.dtype or "") for x in ("Int", "Float", "UInt"))]
+        for i, c in enumerate(ranged[:3]):
+            add(0.6 - 0.03 * i, "bar", f"{plabel} by {c.label.lower()} group", f"{c.label} split into ranges",
+                {"measures": [pm], "dimensions": [{"column": c.name, "bins": 8}]})
+        # the average of another number in each group: "Average price by shelf location"
+        small = [d for d in dims if d.role == "dimension" and d.distinct <= 12]
+        if ranged and small:
+            c, d = ranged[0], small[0]
+            add(0.5, "bar", f"Average {c.label.lower()} by {d.label.lower()}", f"How {c.label.lower()} differs across {d.label.lower()}",
+                {"measures": [{"column": c.name, "agg": "mean"}], "dimensions": [{"column": d.name}], "limit": 12})
+        # the number that moves most with the main measure, point by point
+        if lf is not None:
+            others = [c for c in model.measures() if c.name != p.name and c.distinct > 12][:12]
+            if others:
+                try:
+                    row = lf.select([pl.corr(pl.col(p.name).cast(pl.Float64), pl.col(c.name).cast(pl.Float64)).alias(c.name)
+                                     for c in others]).collect().row(0, named=True)
+                    best = max(((n, v) for n, v in row.items() if v is not None and v == v), key=lambda x: abs(x[1]), default=None)
+                except Exception:                    # noqa: BLE001 - a nicety; never fail the dashboard over it
+                    best = None
+                if best and abs(best[1]) >= 0.2:
+                    bc = model.column(best[0])
+                    add(0.49, "scatter", f"{p.label} vs {bc.label.lower()}",
+                        f"{bc.label} moves {'with' if best[1] > 0 else 'against'} {p.label.lower()} (correlation {best[1]:.2f})",
+                        kind="scatter", x=bc.name, y=p.name)
         if t is not None and periods >= 6:
             add(0.52, "forecast", f"{plabel} forecast", f"{periods} {grain}s of history: project the next 3",
                 kind="forecast", query={"measures": [pm], "dimensions": [{"column": t.name, "grain": grain}]}, horizon=3, w=2)
@@ -245,7 +289,7 @@ def recommend(model: SemanticModel, df: pl.DataFrame | None = None, *, k: int = 
     nums = [c for c in model.measures()]
     if len(nums) >= 3:
         add(0.45, "heatmap", "Correlation between measures", f"{len(nums)} numeric columns: which move together",
-            kind="correlation", columns=[c.name for c in nums[:10]])
+            kind="correlation", columns=[c.name for c in nums[:10]], w=2 if len(nums) >= 5 else 1)
     elif len(nums) == 2:
         add(0.4, "scatter", f"{nums[0].label} vs {nums[1].label}", "Two numeric columns", kind="scatter",
             x=nums[0].name, y=nums[1].name)

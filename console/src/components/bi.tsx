@@ -2,12 +2,12 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
-  Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ComposedChart, Line, LineChart, ReferenceLine, ResponsiveContainer, Scatter,
+  Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ComposedChart, LabelList, Line, LineChart, ReferenceLine, ResponsiveContainer, Scatter,
   ScatterChart, Tooltip, XAxis, YAxis,
 } from "recharts";
 import {
-  AlertTriangle, ArrowDown, ArrowUp, BarChart3, Check, ChevronDown, Code2, Lightbulb, Loader2, MapPin, Plus, Send, Sparkles,
-  TrendingDown, TrendingUp,
+  Activity, AlertTriangle, ArrowDown, ArrowUp, BarChart3, Check, ChevronDown, Code2, Hash, Lightbulb, Loader2, MapPin, Percent, Plus, Send, Sparkles,
+  TrendingDown, TrendingUp, Users, Wallet,
 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { C, cx, Donut, Empty } from "./ui";
@@ -25,9 +25,12 @@ const grid = <CartesianGrid stroke="#eef2f7" vertical={false} />;
 const tip = { contentStyle: { borderRadius: 12, border: "1px solid #e6e8f2", fontSize: 12, padding: "8px 12px", boxShadow: "0 12px 28px -10px rgba(15,17,38,.25)" }, labelStyle: { fontWeight: 600, color: "#0f1126" } };
 
 // ── the chart renderer ──────────────────────────────────────────────────────
-type ChartProps = { chart: Chart; data: TileData; currency?: string | null; height?: number; type?: string; compact?: boolean };
+type ChartProps = { chart: Chart; data: TileData; currency?: string | null; height?: number; type?: string; compact?: boolean; accent?: string };
 
-export function BiChart({ chart, data, currency, height = 240, type, compact }: ChartProps) {
+/** One colour per tile on a dashboard, so neighbouring charts read apart (like a designed report). */
+export const ACCENTS = [C.blue, C.purple, C.teal, C.amber, C.pink, C.sky, C.green, C.orange, C.violet];
+
+export function BiChart({ chart, data, currency, height = 240, type, compact, accent = C.blue }: ChartProps) {
   const t = type || chart.type;
   if (data?.error) return <div className="flex h-full min-h-[120px] items-center gap-2 rounded-lg bg-amber-50 px-3 text-[13px] text-amber-800"><AlertTriangle className="h-4 w-4 shrink-0" />{data.error}</div>;
   if (!data?.rows?.length) return <Empty>No rows for these filters.</Empty>;
@@ -49,7 +52,7 @@ export function BiChart({ chart, data, currency, height = 240, type, compact }: 
     return (
       <Box h={height}><BarChart data={data.rows} margin={{ top: 6, right: 6, bottom: 0, left: -6 }} barCategoryGap={1}>
         {grid}<XAxis dataKey="bin" {...axis} interval="preserveStartEnd" minTickGap={20} /><YAxis {...axis} width={44} />
-        <Tooltip {...tip} cursor={{ fill: "#f0f1f7" }} /><Bar dataKey="count" name="Rows" fill={C.blue} radius={[2, 2, 0, 0]} isAnimationActive={false} />
+        <Tooltip {...tip} cursor={{ fill: "#f0f1f7" }} /><Bar dataKey="count" name="Rows" fill={accent} fillOpacity={0.85} radius={[3, 3, 0, 0]} isAnimationActive={false} />
       </BarChart></Box>
     );
   }
@@ -62,9 +65,10 @@ export function BiChart({ chart, data, currency, height = 240, type, compact }: 
         <CartesianGrid stroke="#eef2f7" />
         <XAxis dataKey={xc?.name} type="number" {...axis} tickFormatter={fmt(xc)} name={xc?.label || xc?.name}
           label={{ value: xc?.label || xc?.name, position: "insideBottom", offset: -8, fontSize: 12, fill: "#334155" }} />
-        <YAxis dataKey={yc?.name} type="number" {...axis} width={52} tickFormatter={fmt(yc)} name={yc?.label || yc?.name} />
+        <YAxis dataKey={yc?.name} type="number" {...axis} width={58} tickFormatter={fmt(yc)} name={yc?.label || yc?.name}
+          label={{ value: yc?.label || yc?.name, angle: -90, position: "insideLeft", offset: 14, fontSize: 12, fill: "#334155", style: { textAnchor: "middle" } }} />
         <Tooltip {...tip} cursor={{ strokeDasharray: "3 3" }} formatter={(v: any, n: any) => [typeof v === "number" ? fmtValue(v, n === (xc?.label || xc?.name) ? xc?.format : yc?.format, currency) : v, n]} />
-        <Scatter data={data.rows} fill={C.blue} fillOpacity={0.45} isAnimationActive={false} />
+        <Scatter data={data.rows} fill={accent} fillOpacity={0.45} isAnimationActive={false} />
       </ScatterChart></Box>
     );
   }
@@ -86,9 +90,9 @@ export function BiChart({ chart, data, currency, height = 240, type, compact }: 
   if (t === "donut") {
     const total = data.rows.reduce((a, r) => a + (Number(r[m0.name]) || 0), 0);
     const items = data.rows.map((r, i) => ({ name: String(r[d0.name]), value: Number(r[m0.name]) || 0, color: PALETTE[i % PALETTE.length] }));
-    const size = compact ? 128 : 150;
+    const size = compact ? 128 : 160;
     return (
-      <div className="flex flex-wrap items-center gap-4">
+      <div className="flex flex-wrap items-center justify-center gap-5" style={compact ? undefined : { minHeight: height }}>
         <Donut data={items} size={size} thickness={compact ? 18 : 22} center={<div><div className="text-[11.5px] text-ink-500">Total</div><div className="text-[15px] font-bold text-ink-900">{fmtValue(total, m0.format, currency)}</div></div>} />
         <ul className="min-w-[150px] flex-1 space-y-1.5 text-[13px]">
           {items.map((it) => (
@@ -104,18 +108,28 @@ export function BiChart({ chart, data, currency, height = 240, type, compact }: 
     );
   }
   if (t === "hbar" || t === "geo" || t === "map") {
-    const max = Math.max(...data.rows.map((r) => Number(r[m0.name]) || 0), 1);
+    const vals = data.rows.map((r) => Number(r[m0.name]) || 0);
+    const max = Math.max(...vals, 1);
+    const total = vals.reduce((a, b) => a + b, 0);
+    const showShare = total > 0 && vals.every((v) => v >= 0) && /sum|count|total|revenue|records/i.test(`${m0.source || ""} ${m0.name}`);
     return (
-      <ul className="space-y-2.5 text-[13px]">
+      <ul className="space-y-2 text-[13px]">
         {data.rows.slice(0, compact ? 8 : 30).map((r, i) => {
-          const v = Number(r[m0.name]) || 0;
+          const v = vals[i];
+          const other = String(r[d0.name]) === "Other";
           return (
-            <li key={i} className="grid grid-cols-[minmax(70px,38%)_1fr_auto] items-center gap-2.5">
+            <li key={i} className="grid grid-cols-[minmax(70px,34%)_1fr_auto] items-center gap-2.5">
               <span className="flex min-w-0 items-center gap-1.5 truncate text-ink-700" title={String(r[d0.name])}>
-                {t !== "hbar" && <MapPin className="h-3.5 w-3.5 shrink-0 text-ink-400" />}{String(r[d0.name] ?? "–")}
+                {t !== "hbar" ? <MapPin className="h-3.5 w-3.5 shrink-0 text-ink-400" /> : <span className="w-4 shrink-0 text-right text-[11px] font-semibold tabular-nums text-ink-400">{other ? "" : i + 1}</span>}
+                <span className="truncate">{String(r[d0.name] ?? "–")}</span>
               </span>
-              <span className="h-2.5 overflow-hidden rounded-full bg-slate-100"><span className="block h-full rounded-full" style={{ width: `${Math.max(2, (v / max) * 100)}%`, background: t !== "hbar" ? PALETTE[i % PALETTE.length] : C.blue }} /></span>
-              <span className="w-16 text-right font-medium text-ink-900">{fmtValue(v, m0.format, currency)}</span>
+              <span className="relative h-[18px] overflow-hidden rounded-md bg-slate-50">
+                <span className="absolute inset-y-0 left-0 rounded-md" style={{ width: `${Math.max(2, (v / max) * 100)}%`, background: t !== "hbar" ? PALETTE[i % PALETTE.length] : other ? "#cbd5e1" : `linear-gradient(90deg, ${accent}cc, ${accent})` }} />
+              </span>
+              <span className="flex w-[88px] items-baseline justify-end gap-1.5 text-right">
+                <span className="font-semibold tabular-nums text-ink-900">{fmtValue(v, m0.format, currency)}</span>
+                {showShare && <span className="text-[11px] tabular-nums text-ink-400">{((v / total) * 100).toFixed(0)}%</span>}
+              </span>
             </li>
           );
         })}
@@ -133,7 +147,7 @@ export function BiChart({ chart, data, currency, height = 240, type, compact }: 
           return { ...r, __full: p ? null : r[m0.name], __part: near ? r[m0.name] : null, __only: p ? r[m0.name] : null };
         })
       : data.rows;
-    const series = pivot ? pivot.keys.map((k, i) => ({ key: k, color: PALETTE[i % PALETTE.length] })) : [{ key: split ? "__full" : m0.name, color: C.blue }];
+    const series = pivot ? pivot.keys.map((k, i) => ({ key: k, color: PALETTE[i % PALETTE.length] })) : [{ key: split ? "__full" : m0.name, color: accent }];
     const Chart: any = split ? ComposedChart : t === "area" || series.length === 1 ? AreaChart : LineChart;
     return (
       <div>
@@ -165,16 +179,17 @@ export function BiChart({ chart, data, currency, height = 240, type, compact }: 
   return (
     <div>
       <Box h={height}>
-        <BarChart data={rows} margin={{ top: 6, right: 6, bottom: 0, left: -4 }} maxBarSize={grouped ? 22 : 44} barGap={grouped ? 1 : 4}>
+        <BarChart data={rows} margin={{ top: 18, right: 6, bottom: 0, left: -4 }} maxBarSize={grouped ? 22 : 48} barGap={grouped ? 1 : 4}>
           {grid}
           <XAxis dataKey={d0.name} {...axis} tickFormatter={xLabel(d0)} interval="preserveStartEnd" minTickGap={10} />
           <YAxis {...axis} width={52} tickFormatter={fmt(m0)} />
           <Tooltip {...tip} cursor={{ fill: "#f0f1f7" }} labelFormatter={(v: any) => (d0.format === "date" ? periodLabel(v, grain, true) : v)}
             formatter={(v: any, n: any, p: any) => [typeof v === "number" ? fmtValue(v, m0.format, currency) + (growth && p?.payload?.[growth.name] != null ? ` (${(p.payload[growth.name] * 100).toFixed(1)}%)` : "") : v, n]} />
           {keys.map((k, i) => (
-            <Bar key={k} dataKey={k} stackId={pivot && !grouped ? "s" : undefined} fill={pivot ? PALETTE[i % PALETTE.length] : C.blue} isAnimationActive={false}
-              radius={pivot && !grouped ? (i === keys.length - 1 ? [3, 3, 0, 0] : [0, 0, 0, 0]) : [3, 3, 0, 0]}>
-              {!pivot && t === "bar" && data.rows.length <= 12 && data.rows.map((_, j) => <Cell key={j} fill={C.blue} />)}
+            <Bar key={k} dataKey={k} stackId={pivot && !grouped ? "s" : undefined} fill={pivot ? PALETTE[i % PALETTE.length] : accent} isAnimationActive={false}
+              radius={pivot && !grouped ? (i === keys.length - 1 ? [4, 4, 0, 0] : [0, 0, 0, 0]) : [4, 4, 0, 0]}>
+              {!pivot && t === "bar" && data.rows.length <= 12 && data.rows.map((r, j) => <Cell key={j} fill={String(r[d0.name]) === "Other" ? "#cbd5e1" : accent} />)}
+              {!pivot && data.rows.length <= 12 && <LabelList dataKey={k} position="top" formatter={(v: any) => fmtValue(Number(v), m0.format, currency)} style={{ fontSize: 11, fontWeight: 600, fill: "#334155" }} />}
             </Bar>
           ))}
         </BarChart>
@@ -275,8 +290,8 @@ function Heatmap({ data, currency }: { data: TileData; currency?: string | null 
   };
   return (
     <div className="overflow-x-auto">
-      <table className="text-[12px]">
-        <thead><tr><th />{xs.map((x) => <th key={x} className="max-w-[90px] truncate px-1 pb-1 text-left font-medium text-ink-700" title={x}>{x}</th>)}</tr></thead>
+      <table className="w-full border-separate border-spacing-[3px] text-[12px]">
+        <thead><tr><th />{xs.map((x) => <th key={x} className="max-w-[90px] truncate px-1 pb-1 text-center font-medium text-ink-700" title={x}>{x}</th>)}</tr></thead>
         <tbody>
           {ys.map((y) => (
             <tr key={y}>
@@ -284,7 +299,7 @@ function Heatmap({ data, currency }: { data: TileData; currency?: string | null 
               {xs.map((x) => {
                 const v = val.get(`${x}|${y}`);
                 const strong = v != null && Math.abs(v) / (isCorr ? 1 : absMax) > 0.55;
-                return <td key={x} className="h-9 min-w-[54px] rounded text-center font-medium" style={{ background: color(v ?? null), color: strong ? "white" : "#0f172a" }}>
+                return <td key={x} className="h-9 min-w-[54px] rounded-md text-center font-medium" style={{ background: color(v ?? null), color: strong ? "white" : "#0f172a" }}>
                   {v == null ? "–" : isCorr ? Number(v).toFixed(2) : fmtValue(v, fmtc, currency)}</td>;
               })}
             </tr>
@@ -320,18 +335,27 @@ export function BiTable({ data, currency, max = 200 }: { data: TileData; currenc
 const KPI_TONE = ["bg-blue-50 text-blue-600", "bg-violet-50 text-violet-600", "bg-sky-50 text-sky-600", "bg-green-50 text-green-600", "bg-amber-50 text-amber-600"];
 const KPI_STROKE = [C.blue, C.purple, C.sky, C.green, C.amber];
 
+function kpiIcon(k: KpiCard) {
+  if (k.format === "percent") return Percent;
+  if (/^avg|average|per /i.test(k.label)) return Activity;
+  if (k.format === "currency" || /revenue|sales|profit|cost|amount|spend/i.test(k.label)) return Wallet;
+  if (/customer|user|employee|people|member/i.test(k.label)) return Users;
+  if (k.format === "integer" || /records|orders|count/i.test(k.label)) return Hash;
+  return BarChart3;
+}
+
 export function KpiCards({ cards, compare, loading }: { cards: KpiCard[]; compare?: string | null; loading?: boolean }) {
   return (
-    <div className={cx("mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2", cards.length >= 4 ? "xl:grid-cols-4" : cards.length === 3 ? "xl:grid-cols-3" : "")}
+    <div className={cx("mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2", cards.length >= 5 ? "lg:grid-cols-3 xl:grid-cols-5" : cards.length === 4 ? "xl:grid-cols-4" : cards.length === 3 ? "xl:grid-cols-3" : "")}
       aria-busy={loading || undefined}>
       {cards.map((k, i) => (
         <div key={k.id} className={cx("min-w-0 rounded-xl border border-line bg-white px-4 py-3.5 shadow-card transition-opacity", loading && "opacity-60")}>
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <div className="truncate text-[13px] font-medium text-ink-700">{k.label}</div>
+              <div className="text-[13px] font-medium leading-snug text-ink-700" title={k.label}>{k.label}</div>
               <div className="mt-0.5 text-[26px] font-bold leading-tight tracking-tight text-ink-900">{k.display}</div>
             </div>
-            <span className={cx("grid h-9 w-9 shrink-0 place-items-center rounded-lg", KPI_TONE[i % KPI_TONE.length])}><BarChart3 className="h-[18px] w-[18px]" /></span>
+            {(() => { const I = kpiIcon(k); return <span className={cx("grid h-9 w-9 shrink-0 place-items-center rounded-lg", KPI_TONE[i % KPI_TONE.length])}><I className="h-[18px] w-[18px]" /></span>; })()}
           </div>
           <div className="mt-1 flex items-end justify-between gap-2">
             <div className="min-w-0 text-[12px] text-ink-500">
@@ -389,19 +413,13 @@ export function InsightList({ insights, onAsk, max = 6 }: { insights: Insight[];
 
 // ── filters ──────────────────────────────────────────────────────────────────
 /** The dimensions worth a filter: region, category, channel, segment first; few enough values to pick from. */
-export function filterFields(fields: Field[], n = 3): Field[] {
+export function filterFields(fields: Field[], n = 4): Field[] {
   const pref = ["region", "category", "channel", "segment", "product", "city"];
   const ok = fields.filter((f) => (f.role === "dimension" || f.role === "geo") && f.members?.length && f.distinct <= 50);
   return ok.sort((a, b) => {
     const ra = pref.indexOf(a.business || ""), rb = pref.indexOf(b.business || "");
     return (ra < 0 ? 99 : ra) - (rb < 0 ? 99 : rb) || a.distinct - b.distinct;
   }).slice(0, n);
-}
-
-function pluralLabel(l: string) {
-  if (/s$/i.test(l)) return l;
-  if (/[^aeiou]y$/i.test(l)) return l.slice(0, -1) + "ies";
-  return l + "s";
 }
 
 export function FilterBar({ fields, filters, onChange, right }: { fields: Field[]; filters: Filters; onChange: (f: Filters) => void; right?: ReactNode }) {
@@ -422,7 +440,7 @@ export function FilterBar({ fields, filters, onChange, right }: { fields: Field[
       {filterFields(fields).map((f) => (
         <select key={f.name} aria-label={f.label} className={sel} value={String(cur(f.name))}
           onChange={(e) => onChange(mergeFilters(filters, f.name, e.target.value || null))}>
-          <option value="">All {pluralLabel(f.label)}</option>
+          <option value="">{f.label}: All</option>
           {f.members!.map((m) => <option key={String(m)} value={String(m)}>{String(m)}</option>)}
         </select>
       ))}

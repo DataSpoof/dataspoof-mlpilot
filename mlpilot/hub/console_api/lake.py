@@ -110,7 +110,7 @@ def add_lake_routes(app, d):
 
     @app.get("/api/workspaces/{ws_name}/console/lake")
     def lake_overview(ws_name: str, days: int = 7, zone: str | None = None, fmt: str | None = None, status: str | None = None,
-                      user: User = Depends(current_user), session=Depends(db)):
+                      user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         days = max(1, min(days, 90))
@@ -209,7 +209,7 @@ def add_lake_routes(app, d):
         }
 
     @app.post("/api/workspaces/{ws_name}/lake/datasets", status_code=201)
-    def register_lake_dataset(ws_name: str, body: LakeDatasetIn, user: User = Depends(current_user), session=Depends(db)):
+    def register_lake_dataset(ws_name: str, body: LakeDatasetIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         """Catalogue a dataset where it lives (any size): rows from footers, bytes, sampled profile."""
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
@@ -245,7 +245,7 @@ def add_lake_routes(app, d):
                 "quality": ds.quality_score}
 
     @app.patch("/api/datasets/{dataset_id}/meta")
-    def set_dataset_meta(dataset_id: str, body: DatasetMetaIn, user: User = Depends(current_user), session=Depends(db)):
+    def set_dataset_meta(dataset_id: str, body: DatasetMetaIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ds = session.get(Dataset, dataset_id)
         if ds is None:
             raise AuthError(404, "Dataset not found")
@@ -260,7 +260,7 @@ def add_lake_routes(app, d):
         return {"id": ds.id, **changes}
 
     @app.get("/api/workspaces/{ws_name}/connectors")
-    def list_connectors(ws_name: str, user: User = Depends(current_user), session=Depends(db)):
+    def list_connectors(ws_name: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         return [{"id": c.id, "name": c.name, "kind": c.kind, "config": c.config, "status": c.status,
@@ -268,7 +268,7 @@ def add_lake_routes(app, d):
                 for c in session.scalars(select(Connector).where(Connector.workspace_id == ws.id).order_by(Connector.name))]
 
     @app.post("/api/workspaces/{ws_name}/connectors", status_code=201)
-    def add_connector(ws_name: str, body: ConnectorIn, user: User = Depends(current_user), session=Depends(db)):
+    def add_connector(ws_name: str, body: ConnectorIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "admin")
         c = Connector(workspace_id=ws.id, name=body.name, kind=body.kind.lower(), config=_secretless(body.config),
@@ -282,7 +282,7 @@ def add_lake_routes(app, d):
         return {"id": c.id, "status": c.status, "note": note}
 
     @app.post("/api/connectors/{connector_id}/test")
-    def retest_connector(connector_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def retest_connector(connector_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         c = session.get(Connector, connector_id)
         if c is None:
             raise AuthError(404, "Connector not found")
@@ -295,7 +295,7 @@ def add_lake_routes(app, d):
         return {"id": c.id, "status": c.status, "note": note}
 
     @app.post("/api/workspaces/{ws_name}/lake/metrics", status_code=202)
-    def push_lake_metrics(ws_name: str, body: dict, user: User = Depends(current_user), session=Depends(db)):
+    def push_lake_metrics(ws_name: str, body: dict, user: User = Depends(current_user), session=Depends(db, scope="function")):
         """Pipelines report lake activity: ``{"points": [{"entity": "lake" | "dataset:<name>", "name", "value", "ts"?}]}``."""
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
@@ -312,7 +312,7 @@ def add_lake_routes(app, d):
     # ── data monitoring ─────────────────────────────────────────────────────
     @app.get("/api/workspaces/{ws_name}/console/data-monitoring")
     def data_monitoring(ws_name: str, days: int = 7, feature: str | None = None, dataset: str | None = None,
-                        user: User = Depends(current_user), session=Depends(db)):
+                        user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         days = max(1, min(days, 90))

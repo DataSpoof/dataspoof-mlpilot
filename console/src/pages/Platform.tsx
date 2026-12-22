@@ -41,8 +41,8 @@ export function Home() {
             <h1 className="mt-3 text-[30px] font-bold leading-tight tracking-[-0.03em] sm:text-[34px]">{greet}, {name.split(" ")[0]}</h1>
             <p className="mt-1.5 max-w-xl text-[14.5px] text-indigo-100/85">Your data science platform at a glance: what's training, what's live and what needs you.</p>
           </div>
-          <Link to="/automl" className="press inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-[14px] font-semibold text-brand-700 shadow-[0_10px_30px_-10px_rgba(0,0,0,.5)] hover:bg-indigo-50">
-            <Sparkles className="h-4 w-4" />New AutoPilot run</Link>
+          <Link to="/start" className="press inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-[14px] font-semibold text-brand-700 shadow-[0_10px_30px_-10px_rgba(0,0,0,.5)] hover:bg-indigo-50">
+            <Sparkles className="h-4 w-4" />Quick Start: data to answers</Link>
         </div>
         <div className="relative mt-6 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
           {quick.map(([label, sub, to, Icon]) => (

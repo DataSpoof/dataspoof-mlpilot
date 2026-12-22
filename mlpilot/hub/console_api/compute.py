@@ -95,7 +95,7 @@ def add_compute_routes(app, d):
         return c
 
     @app.get("/api/workspaces/{ws_name}/console/compute")
-    def compute_overview(ws_name: str, days: int = 7, user: User = Depends(current_user), session=Depends(db)):
+    def compute_overview(ws_name: str, days: int = 7, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         days = max(1, min(days, 90))
@@ -217,7 +217,7 @@ def add_compute_routes(app, d):
         }
 
     @app.post("/api/workspaces/{ws_name}/compute/clusters", status_code=201)
-    def create_cluster(ws_name: str, body: ClusterIn, user: User = Depends(current_user), session=Depends(db)):
+    def create_cluster(ws_name: str, body: ClusterIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "admin")
         if session.scalar(select(ComputeCluster).where(ComputeCluster.workspace_id == ws.id, ComputeCluster.name == body.name)):
@@ -233,7 +233,7 @@ def add_compute_routes(app, d):
         return {"id": c.id, "name": c.name}
 
     @app.post("/api/compute/clusters/{cluster_id}/action")
-    def cluster_action(cluster_id: str, body: ClusterAction, user: User = Depends(current_user), session=Depends(db)):
+    def cluster_action(cluster_id: str, body: ClusterAction, user: User = Depends(current_user), session=Depends(db, scope="function")):
         c = cluster_row(session, user, cluster_id, "admin")
         before = {"status": c.status, "nodes": c.nodes}
         if body.action in ("start", "restart"):        # restart: the agent re-creates the nodes on its next sync
@@ -254,7 +254,7 @@ def add_compute_routes(app, d):
         return {"id": c.id, "status": c.status, "nodes": c.nodes}
 
     @app.post("/api/compute/clusters/{cluster_id}/metrics", status_code=202)
-    def push_cluster_metrics(cluster_id: str, body: MetricsIn, user: User = Depends(current_user), session=Depends(db)):
+    def push_cluster_metrics(cluster_id: str, body: MetricsIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         c = cluster_row(session, user, cluster_id, "data_scientist")
         n = 0
         for p in body.points:
@@ -267,7 +267,7 @@ def add_compute_routes(app, d):
         return {"accepted": n}
 
     @app.get("/api/compute/clusters/{cluster_id}")
-    def get_cluster(cluster_id: str, days: int = 7, user: User = Depends(current_user), session=Depends(db)):
+    def get_cluster(cluster_id: str, days: int = 7, user: User = Depends(current_user), session=Depends(db, scope="function")):
         c = cluster_row(session, user, cluster_id, "viewer")
         now, start, _ = window(days)
         pts = points(session, c.workspace_id, f"cluster:{c.id}", ("cpu_pct", "gpu_pct", "mem_pct"), start)

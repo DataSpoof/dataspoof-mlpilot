@@ -336,3 +336,75 @@ def test_sample_workspaces_are_reported_apart(cc, tmp_path):
         s.commit()
     me = client.get("/api/me", headers=H(admin)).json()
     assert me["sample_workspaces"] == ["other"] and "telco" in me["workspaces"]
+
+
+def test_upload_reads_currency_amounts_as_numbers():
+    """Indian and other currency formats in an upload are numbers, not text (found in an end-to-end test: a
+    "₹1,20,000" loan amount made the whole column text in the raw data and its dashboard)."""
+    import polars as pl
+    from mlpilot.hub.platform import _numbers_with_gaps
+    df = pl.DataFrame({"inr": ["₹1,20,000", "Rs. 5,000", "INR 2500", "NA", "75,000/-", "3,00,000 ₹"],
+                       "other": ["$1,200.50", "€ 3", "£4", "", "5", "-"],
+                       "city": ["Mumbai", "Rs", "₹", "Delhi", "Pune", "Goa"],
+                       "code": ["LN001", "LN002", "LN003", "LN004", "LN005", "LN006"]})
+    out = _numbers_with_gaps(df)
+    assert out["inr"].to_list() == [120000, 5000, 2500, None, 75000, 300000]
+    assert out["other"].to_list() == [1200.5, 3.0, 4.0, None, 5.0, None]
+    assert out.schema["city"] == pl.String and out.schema["code"] == pl.String     # real text stays text
+
+
+def test_training_runs_cap_their_threads(monkeypatch):
+    """Each AutoPilot run in the Hub caps OpenMP/BLAS threads, so concurrent runs, notebooks and other work on
+    the machine don't starve each other (found in an end-to-end test: a 2 s fit took 11 min on a busy machine)."""
+    from mlpilot.hub import platform as plat
+    monkeypatch.setenv("AC_HUB_RUN_THREADS", "3")
+    assert plat.run_threads() == 3
+    monkeypatch.setenv("AC_HUB_RUN_THREADS", "zero")               # nonsense falls back to the computed default
+    assert 1 <= plat.run_threads() <= max(1, (__import__("os").cpu_count() or 2) // 4)
+    from threadpoolctl import threadpool_info
+    with plat._thread_cap(1):
+        assert all(p["num_threads"] == 1 for p in threadpool_info() if p["user_api"] == "openmp")
+
+
+def test_run_interrupted_by_a_hub_restart_is_marked_failed(tmp_path, monkeypatch):
+    """A run that was in progress when the Hub stopped doesn't spin as "running" forever after a restart (found in
+    an end-to-end test); a run whose owner process is still alive (another Hub worker) is left alone."""
+    import os
+    from mlpilot.hub.db import AutopilotRun, Workspace
+    monkeypatch.setenv("AC_HUB_RUNS", str(tmp_path / "runs"))
+    url = f"sqlite:///{tmp_path / 'hub.db'}"
+    bootstrap_admin(url, name="root", email="root@corp.com")
+    app = create_app(database_url=url, artifact_root=str(tmp_path / "art"))
+    S = app.state.Session
+    with S() as s:
+        from sqlalchemy import select
+        from mlpilot.hub.db import User
+        ws = Workspace(name="w"); s.add(ws); s.flush()
+        uid = s.scalars(select(User)).first().id
+        gone, alive = tmp_path / "runs" / "gone", tmp_path / "runs" / "alive"
+        gone.mkdir(parents=True); alive.mkdir(parents=True)
+        (gone / "owner.json").write_text(json.dumps({"pid": 999_999_999, "host": __import__("socket").gethostname()}))
+        (alive / "owner.json").write_text(json.dumps({"pid": os.getppid(), "host": __import__("socket").gethostname()}))
+        for name, d in (("gone", gone), ("alive", alive)):
+            s.add(AutopilotRun(id=name, workspace_id=ws.id, goal={"name": "m", "target": "y"}, status="running", run_dir=str(d), requested_by=uid))
+        s.commit()
+    create_app(database_url=url, artifact_root=str(tmp_path / "art"))     # the Hub starts again
+    with S() as s:
+        g, a = s.get(AutopilotRun, "gone"), s.get(AutopilotRun, "alive")
+        assert g.status == "failed" and "Interrupted" in g.error
+        assert a.status == "running"
+
+
+def test_run_thread_cap_reaches_models_that_manage_their_own_threads():
+    """Random forests, LightGBM and XGBoost take n_jobs from the run's cap, not every core (LightGBM with
+    n_jobs=-1 took 30 minutes for a 9-second fit on a busy machine in an end-to-end test)."""
+    from mlpilot.automl.models import model_specs, train_threads
+    from mlpilot.hub import platform as plat
+    specs = {s.name: s for s in model_specs("classification")}
+    names = [n for n in ("random_forest", "extra_trees", "lightgbm", "xgboost") if n in specs]
+    assert names
+    with plat._thread_cap(2):
+        assert train_threads() == 2
+        for n in names:
+            assert specs[n].build(dict(specs[n].defaults), 0, True).get_params()["n_jobs"] == 2, n
+    assert train_threads() == -1                                          # outside a run: all cores again

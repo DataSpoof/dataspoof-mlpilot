@@ -31,3 +31,7 @@ examples/output/
 
 # Console (web app) dependencies; the build output in mlpilot/hub/web is committed
 console/node_modules/
+
+# Hub working folders (run outputs, notebook kernels)
+hub-runs/
+hub-notebooks/

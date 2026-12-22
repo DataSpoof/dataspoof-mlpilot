@@ -125,7 +125,7 @@ def add_zerogpu_routes(app, d):
         return ds
 
     @app.post("/api/workspaces/{ws_name}/zerogpu/plans", status_code=202)
-    def zerogpu_plan(ws_name: str, body: ZeroGPUPlanIn, user: User = Depends(current_user), session=Depends(db)):
+    def zerogpu_plan(ws_name: str, body: ZeroGPUPlanIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
         ds = ds_row(session, ws, body.dataset_id)
@@ -159,7 +159,7 @@ def add_zerogpu_routes(app, d):
         return {"id": jid, "status": "running"}
 
     @app.post("/api/compute/jobs/{job_id}/zerogpu-fit", status_code=202)
-    def zerogpu_fit(job_id: str, body: ZeroGPUFitIn, user: User = Depends(current_user), session=Depends(db)):
+    def zerogpu_fit(job_id: str, body: ZeroGPUFitIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         pj = session.get(ComputeJob, job_id)
         if pj is None or pj.kind != "zerogpu-plan":
             raise AuthError(404, "ZeroGPU plan not found")
@@ -237,7 +237,7 @@ def add_zerogpu_routes(app, d):
         return {"id": jid, "run_id": rid, "status": "running"}
 
     @app.get("/api/workspaces/{ws_name}/console/zerogpu")
-    def zerogpu_view(ws_name: str, selected: str | None = None, user: User = Depends(current_user), session=Depends(db)):
+    def zerogpu_view(ws_name: str, selected: str | None = None, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         plans = list(session.scalars(select(ComputeJob).where(ComputeJob.workspace_id == ws.id, ComputeJob.kind == "zerogpu-plan")

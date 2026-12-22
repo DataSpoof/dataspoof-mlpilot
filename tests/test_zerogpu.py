@@ -173,7 +173,11 @@ def test_memory_governor_stops_over_budget():
 
 def test_substitution_is_never_silent(tx, tmp_path):
     d, _ = tx
-    eng = _engine(tmp_path, extra_mb=60)          # far too little for a 100-tree random forest on every row
+    # warm up first: the engine's first fit imports DuckDB, PyArrow's dataset module and fsspec (~60 MB), which a
+    # budget measured before it would count as headroom. Then ~150 MB on top: enough for streaming SGD (~56 MB of
+    # working memory), far too little for a 100-tree random forest on every row (~234 MB)
+    _engine(tmp_path / "warm", execution="streaming").fit(d, "is_fraud", algorithm="sgd_logistic", pilot=False, epochs=1)
+    eng = _engine(tmp_path, extra_mb=150)
     with pytest.raises(SubstitutionRequired) as exc:
         eng.fit(d, "is_fraud", algorithm="random_forest", pilot_rows=6_000)
     prop = exc.value.proposal
@@ -259,3 +263,13 @@ def test_challenge_harness_reports_limits_and_recovery(tx, tmp_path):
     assert "not run in this report" in report and "| mlpilot | recovery-resume | ok |" in report
     tight = run_challenge(d, memory="150MB", workers=1, systems=("pandas",), workloads=("aggregate",), out_dir=tmp_path / "o2")
     assert tight["runs"][0]["status"].startswith("out of memory")
+
+
+def test_a_proposal_says_so_when_nothing_fits():
+    from mlpilot.zerogpu.substitution import Substitution
+    sub = Substitution(requested="random_forest", requested_label="Random forest", reason="needs ~234 MB",
+                       requested_memory=500_000_000, working_budget=10_000_000, metric="auc", higher_is_better=True,
+                       requested_quality=0.73, sample_rows=4779, alternatives=[], smallest_memory=386_000_000,
+                       memory_limit=300_000_000)
+    text = sub.summary()
+    assert "no alternative fits either" in text and "raise max_memory" in text and "approve_substitution" not in text

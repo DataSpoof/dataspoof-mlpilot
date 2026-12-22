@@ -10,7 +10,7 @@ Generated from the source docstrings. For a task-oriented introduction, read the
 - [`mlpilot.hub.db`](#mlpilothubdb): `utcnow`, `new_id`, `Base`, `Organization`, `Usage`, `Workspace`, `User`, `Membership`, `ApiToken`, `Run`, `ModelVersion`, `PromotionRequest`, `MonitorResult`, `AuditEntry` …
 - [`mlpilot.hub.demo`](#mlpilothubdemo): `churn_frame`, `with_issues`, `claims_frame`, `binary_metrics`, `seed_demo`, `demo_project`
 - [`mlpilot.hub.kernels`](#mlpilothubkernels): `enabled`, `Execution`, `KernelSession`, `KernelPool`
-- [`mlpilot.hub.platform`](#mlpilothubplatform): `ProjectIn`, `ProjectUpdate`, `StudioIn`, `StudioSave`, `WorkflowIn`, `PlanIn`, `AutopilotIn`, `ApproveStepIn`, `DeploymentIn`, `PolicyIn`, `RiskIn`, `add_platform_routes`
+- [`mlpilot.hub.platform`](#mlpilothubplatform): `ProjectIn`, `ProjectUpdate`, `StudioIn`, `StudioSave`, `WorkflowIn`, `DatasetProjectIn`, `PlanIn`, `AutopilotIn`, `ApproveStepIn`, `DeploymentIn`, `PolicyIn`, `RiskIn`, `add_platform_routes`
 - [`mlpilot.hub.policy`](#mlpilothubpolicy): `PolicyUnavailable`, `OPAPolicy`
 - [`mlpilot.hub.security`](#mlpilothubsecurity): `AuthError`, `hash_token`, `create_token`, `user_from_api_token`, `OIDCVerifier`, `user_from_claims`, `role_in`, `require_role`, `audit`, `verify_audit_chain`
 - [`mlpilot.hub.storage`](#mlpilothubstorage): `tar_directory`, `untar_to`, `sha256`, `ArtifactStore`
@@ -760,10 +760,13 @@ Holdout metrics with precision / recall / F1 of the positive class for binary cl
 ### `seed_demo()`
 
 ```python
-def seed_demo(database_url: str | None=None, artifact_root: str | None=None, *, workspace: str='demo', rows: int=6000, train_budget: float=8.0, log=print) -> dict
+def seed_demo(database_url: str | None=None, artifact_root: str | None=None, *, workspace: str='demo', rows: int=6000, train_budget: float=8.0, log=print, own_workspace: str | None='my-workspace') -> dict
 ```
 
 Build the demo workspace; returns `{"token": <admin API token>, "workspace": ...}` (token shown once).
+
+The demo workspace is marked as sample data: the console never opens it unless you switch to it. An empty
+`own_workspace` (default `my-workspace`) is created for your own work and opened by default.
 
 ### `demo_project()`
 
@@ -789,8 +792,36 @@ notebook logs runs, registers models and reads datasets as that user, with that 
 
 Running code on the Hub machine is a deliberate choice of the operator: kernels start only when
 the Hub runs with `AC_HUB_NOTEBOOKS=1` (`AC_HUB_MAX_KERNELS`, `AC_HUB_KERNELS_PER_USER` and
-`AC_HUB_KERNEL_IDLE` seconds bound them). Run the Hub in a container or a dedicated node pool
-when notebooks are on.
+`AC_HUB_KERNEL_IDLE` seconds bound them).
+
+Each kernel is held to its own folder (`AC_HUB_KERNEL_SANDBOX`, see `mlpilot.hub.sandbox`):
+
+| Value | What a kernel can reach |
+|---|---|
+| `auto` (default) | `bwrap` where bubblewrap is installed (Linux), else `guard` |
+| `bwrap` | A bubblewrap sandbox: its own folder (read-write), Python and system libraries (read-only), a private `/tmp` and process list. Enforced by the operating system. Shell tools work, inside the same walls. |
+| `guard` | A guard in the kernel and every Python process it starts: no files outside its folder, no other programs, no other processes' environments. Stops ordinary code; native code (ctypes, compiled extensions) can get around it. |
+| `off` | Everything the Hub's account can read. Only for a Hub used by one trusted person. |
+
+`AC_HUB_KERNEL_READ_PATHS` (separated by `os.pathsep`) adds folders kernels may read, such as a shared data
+drive. Notebooks read workspace data through the Hub (`HubClient`), with the user's role. For a hard boundary
+on Windows, run the Hub on Linux with bubblewrap (`apt install bubblewrap`) or in a container.
+
+### Serving deployments from the Hub
+
+Every live deployment answers on the Hub at its endpoint, `/v1/predict/<deployment name>`:
+
+| Request | Answer |
+|---|---|
+| `GET /v1/predict/<name>` | the model and version served, its input columns and an example request |
+| `POST /v1/predict/<name>` with `{"records": [{...}]}` (or `{"instances": [...]}`, a list, one record) | `predictions`, `probabilities` for classifiers, `variant`, `latency_ms`, `warnings` for values that don't fit the schema |
+
+Send a Hub token as `Authorization: Bearer <token>` or `X-API-Key: <token>`; the caller needs the viewer
+role in the deployment's workspace. A canary gets its traffic share, a shadow scores a copy of each request
+without answering, a paused deployment answers 503 and a stopped one 404 (saying when it was stopped). If
+the same name is deployed in several workspaces, add `?workspace=<name>`. At most 10,000 records per request.
+Each call is recorded on the deployment (requests, latency, the request log). For dedicated serving at
+scale, run `mlpilot serve` or the generated Docker image instead.
 
 ### `enabled()`
 
@@ -968,6 +999,12 @@ class StudioSave(BaseModel):
 
 ```python
 class WorkflowIn(BaseModel):
+```
+
+### class `DatasetProjectIn`
+
+```python
+class DatasetProjectIn(BaseModel):
 ```
 
 ### class `PlanIn`

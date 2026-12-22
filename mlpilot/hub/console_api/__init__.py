@@ -30,20 +30,21 @@ from .jobs import add_job_routes
 from .lake import add_lake_routes
 from .models import add_model_routes, publish_details
 from .scheduling import add_schedule_routes
+from .serving import add_serving_routes
 from .studio import add_studio_routes
 from .tabular import add_tabular_routes
 from .workers import add_worker_routes
 from .zerogpu import add_zerogpu_routes
 
 WEB = Path(__file__).resolve().parent.parent / "web"
-_RESERVED = ("api/", "docs", "redoc", "openapi.json", "health", "ui.js", "classic")
+_RESERVED = ("api/", "v1/", "docs", "redoc", "openapi.json", "health", "ui.js", "classic")
 
 
 def add_console_routes(app, deps):
     for add in (add_compute_routes, add_lake_routes, add_drift_routes, add_incident_routes, add_job_routes,
                 add_deployment_routes, add_abtest_routes, add_model_routes, add_fleet_routes, add_schedule_routes,
                 add_image_routes, add_governance_routes, add_tabular_routes, add_studio_routes, add_experiment_routes, add_worker_routes,
-                add_intelligence_routes, add_zerogpu_routes, add_autobi_routes):
+                add_intelligence_routes, add_zerogpu_routes, add_autobi_routes, add_serving_routes):
         add(app, deps)
 
 

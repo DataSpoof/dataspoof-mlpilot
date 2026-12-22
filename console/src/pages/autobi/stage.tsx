@@ -36,7 +36,8 @@ const STEP_LABEL: Record<string, string> = {
   normalize_whitespace: "Stray spaces trimmed", normalize_unicode: "Text characters normalised",
   convert_numeric_text: "Numbers stored as text repaired", parse_dates: "Dates parsed",
   drop_duplicates: "Duplicate rows removed", drop_columns: "Mostly-empty columns dropped",
-  impute: "Missing values filled (median / most common)", group_rare_categories: "Rare categories grouped as \"Other\"",
+  impute: "Missing values filled (median / most common)", fix_category_typos: "Misspelt categories corrected (\"Ba\" → \"Bad\")",
+  group_rare_categories: "Rare categories grouped as \"Other\"",
   clip_outliers: "Extreme outliers capped", drop_collinear: "Near-duplicate columns dropped",
 };
 export const stepLabel = (s: string) => STEP_LABEL[s] || s.replace(/_/g, " ");

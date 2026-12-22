@@ -218,7 +218,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
                 row = session.scalar(select(Usage).where(Usage.org_id == org_id, Usage.day == day, Usage.kind == kind))
         row.amount = (row.amount or 0) + amount
 
-    def current_user(request: Request, session=Depends(db)) -> User:
+    def current_user(request: Request, session=Depends(db, scope="function")) -> User:
         header = request.headers.get("authorization", "")
         if not header.lower().startswith("bearer "):
             raise AuthError(401, "Send 'Authorization: Bearer <token>' (an API token or an OIDC token)")
@@ -317,7 +317,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
 
     # ── public ──────────────────────────────────────────────────────────────
     @app.get("/health")
-    def health(session=Depends(db)):
+    def health(session=Depends(db, scope="function")):
         session.execute(select(1))
         return {"status": "ok", "database": "ok"}
 
@@ -332,7 +332,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
 
     # ── identity ────────────────────────────────────────────────────────────
     @app.get("/api/me")
-    def me(user: User = Depends(current_user), session=Depends(db)):
+    def me(user: User = Depends(current_user), session=Depends(db, scope="function")):
         rows = session.execute(select(Workspace.name, Membership.role).join(
             Membership, Membership.workspace_id == Workspace.id).where(Membership.user_id == user.id)).all()
         workspaces = {n: r for n, r in rows}
@@ -342,7 +342,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
         return {**_jsonable(user), "workspaces": workspaces, "sample_workspaces": samples}
 
     @app.post("/api/tokens", status_code=201)
-    def new_token(body: TokenIn, request: Request, user: User = Depends(current_user), session=Depends(db)):
+    def new_token(body: TokenIn, request: Request, user: User = Depends(current_user), session=Depends(db, scope="function")):
         owner = user
         if body.for_user:
             if not user.is_admin:
@@ -357,11 +357,11 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
         return {"token": token, "note": "Store it now: it is not shown again."}
 
     @app.get("/api/tokens")
-    def list_tokens(user: User = Depends(current_user), session=Depends(db)):
+    def list_tokens(user: User = Depends(current_user), session=Depends(db, scope="function")):
         return _jsonable(list(session.scalars(select(ApiToken).where(ApiToken.user_id == user.id))))
 
     @app.delete("/api/tokens/{token_id}")
-    def revoke_token(token_id: str, request: Request, user: User = Depends(current_user), session=Depends(db)):
+    def revoke_token(token_id: str, request: Request, user: User = Depends(current_user), session=Depends(db, scope="function")):
         tok = session.get(ApiToken, token_id)
         if tok is None or (tok.user_id != user.id and not user.is_admin):
             raise AuthError(404, "Token not found")
@@ -371,7 +371,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
 
     @app.post("/api/service-accounts", status_code=201)
     def service_account(body: ServiceAccountIn, request: Request, user: User = Depends(current_user),
-                        session=Depends(db)):
+                        session=Depends(db, scope="function")):
         if not user.is_admin:
             raise AuthError(403, "Only platform admins can create service accounts")
         sa = User(subject=f"service:{body.name}", name=body.name, is_service=True)
@@ -420,7 +420,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
                                      + (f"; unknown {bad}" if bad else ""))
 
     @app.post("/api/orgs", status_code=201)
-    def create_org(body: OrgIn, request: Request, user: User = Depends(current_user), session=Depends(db)):
+    def create_org(body: OrgIn, request: Request, user: User = Depends(current_user), session=Depends(db, scope="function")):
         if not user.is_admin:
             raise AuthError(403, "Only platform admins can create organisations")
         check_quotas_body(body.quotas)
@@ -434,7 +434,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
         return _jsonable(org)
 
     @app.get("/api/orgs")
-    def list_orgs(user: User = Depends(current_user), session=Depends(db)):
+    def list_orgs(user: User = Depends(current_user), session=Depends(db, scope="function")):
         q = select(Organization).order_by(Organization.name)
         if not user.is_admin:
             q = q.where(Organization.id == (user.org_id or ""))
@@ -442,7 +442,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
 
     @app.put("/api/orgs/{org_name}/quotas")
     def set_quotas(org_name: str, body: QuotaIn, request: Request, user: User = Depends(current_user),
-                   session=Depends(db)):
+                   session=Depends(db, scope="function")):
         if not user.is_admin:
             raise AuthError(403, "Only platform admins can change quotas")
         check_quotas_body(body.quotas)
@@ -454,7 +454,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
 
     @app.post("/api/orgs/{org_name}/users")
     def add_org_user(org_name: str, body: OrgUserIn, request: Request, user: User = Depends(current_user),
-                     session=Depends(db)):
+                     session=Depends(db, scope="function")):
         if not user.is_admin:
             raise AuthError(403, "Only platform admins can assign users to organisations")
         org = org_named(session, org_name)
@@ -478,7 +478,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
         return {"user": target.id, "org": org.name}
 
     @app.get("/api/orgs/{org_name}/usage")
-    def org_usage(org_name: str, days: int = 30, user: User = Depends(current_user), session=Depends(db)):
+    def org_usage(org_name: str, days: int = 30, user: User = Depends(current_user), session=Depends(db, scope="function")):
         import datetime as _dt
         org = org_named(session, org_name)
         if not user.is_admin and user.org_id != org.id:
@@ -493,7 +493,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
                 "in_use": org_counts(session, org.id), "quotas": org.quotas}
 
     @app.post("/api/workspaces", status_code=201)
-    def create_workspace(body: WorkspaceIn, request: Request, user: User = Depends(current_user), session=Depends(db)):
+    def create_workspace(body: WorkspaceIn, request: Request, user: User = Depends(current_user), session=Depends(db, scope="function")):
         if not user.is_admin:
             raise AuthError(403, "Only platform admins can create workspaces")
         if session.scalar(select(Workspace).where(Workspace.name == body.name)):
@@ -508,13 +508,13 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
         return _jsonable(ws)
 
     @app.get("/api/workspaces")
-    def list_workspaces(user: User = Depends(current_user), session=Depends(db)):
+    def list_workspaces(user: User = Depends(current_user), session=Depends(db, scope="function")):
         rows = session.scalars(select(Workspace).order_by(Workspace.name))
         return [{**_jsonable(w), "role": role_in(session, user, w)} for w in rows if role_in(session, user, w)]
 
     @app.put("/api/workspaces/{ws_name}/members")
     def set_member(ws_name: str, body: MemberIn, request: Request, user: User = Depends(current_user),
-                   session=Depends(db)):
+                   session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "admin")
         target = session.scalar(select(User).where((User.id == body.user) | (User.subject == body.user)
@@ -538,7 +538,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
         return {"user": target.id, "role": body.role}
 
     @app.get("/api/workspaces/{ws_name}/members")
-    def list_members(ws_name: str, user: User = Depends(current_user), session=Depends(db)):
+    def list_members(ws_name: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         rows = session.scalars(select(Membership).where(Membership.workspace_id == ws.id))
@@ -546,7 +546,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
 
     @app.delete("/api/workspaces/{ws_name}/members/{user_id}")
     def remove_member(ws_name: str, user_id: str, request: Request, user: User = Depends(current_user),
-                      session=Depends(db)):
+                      session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "admin")
         m = session.scalar(select(Membership).where(Membership.user_id == user_id, Membership.workspace_id == ws.id))
@@ -558,7 +558,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
 
     # ── runs ────────────────────────────────────────────────────────────────
     @app.post("/api/workspaces/{ws_name}/runs", status_code=201)
-    def create_run(ws_name: str, body: RunIn, user: User = Depends(current_user), session=Depends(db)):
+    def create_run(ws_name: str, body: RunIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
         check_quota(session, ws.org_id, "max_runs_per_day")
@@ -577,7 +577,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
         return run
 
     @app.patch("/api/runs/{run_id}")
-    def update_run(run_id: str, body: RunUpdate, user: User = Depends(current_user), session=Depends(db)):
+    def update_run(run_id: str, body: RunUpdate, user: User = Depends(current_user), session=Depends(db, scope="function")):
         run = run_row(session, user, run_id, "data_scientist")
         if run.status != "running" and body.status is None:
             raise HTTPException(409, f"Run has ended ({run.status})")
@@ -594,12 +594,12 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
         return _jsonable(run)
 
     @app.get("/api/runs/{run_id}")
-    def get_run(run_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def get_run(run_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         return _jsonable(run_row(session, user, run_id, "viewer"))
 
     @app.get("/api/workspaces/{ws_name}/runs")
     def list_runs(ws_name: str, experiment: str | None = None, limit: int = 200, user: User = Depends(current_user),
-                  session=Depends(db)):
+                  session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         q = select(Run).where(Run.workspace_id == ws.id)
@@ -611,7 +611,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
     @app.post("/api/workspaces/{ws_name}/models/{model_name}/versions", status_code=201)
     def upload_version(ws_name: str, model_name: str, request: Request, artifact: UploadFile = File(...),
                        description: str | None = Form(None), run_id: str | None = Form(None),
-                       metrics: str | None = Form(None), user: User = Depends(current_user), session=Depends(db)):
+                       metrics: str | None = Form(None), user: User = Depends(current_user), session=Depends(db, scope="function")):
         import re
         if not re.match(_NAME, model_name):
             raise HTTPException(422, "Invalid model name")
@@ -664,7 +664,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
         return _jsonable(mv)
 
     @app.get("/api/workspaces/{ws_name}/models")
-    def list_models(ws_name: str, user: User = Depends(current_user), session=Depends(db)):
+    def list_models(ws_name: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         out: dict = {}
@@ -679,7 +679,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
         return list(out.values())
 
     @app.get("/api/workspaces/{ws_name}/models/{model_name}/versions")
-    def list_versions(ws_name: str, model_name: str, user: User = Depends(current_user), session=Depends(db)):
+    def list_versions(ws_name: str, model_name: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         return _jsonable(list(session.scalars(select(ModelVersion).where(
@@ -687,7 +687,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
 
     @app.get("/api/workspaces/{ws_name}/models/{model_name}/resolve")
     def resolve(ws_name: str, model_name: str, stage: str = "production", user: User = Depends(current_user),
-                session=Depends(db)):
+                session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         mv = session.scalar(select(ModelVersion).where(ModelVersion.workspace_id == ws.id,
@@ -700,7 +700,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
 
     @app.get("/api/workspaces/{ws_name}/models/{model_name}/versions/{version}/artifact")
     def download(ws_name: str, model_name: str, version: int, request: Request, user: User = Depends(current_user),
-                 session=Depends(db)):
+                 session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         mv = version_row(session, ws, model_name, version)
@@ -716,7 +716,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
     # ── promotion with approvals ────────────────────────────────────────────
     @app.post("/api/workspaces/{ws_name}/models/{model_name}/versions/{version}/transitions")
     def transition(ws_name: str, model_name: str, version: int, body: TransitionIn, request: Request,
-                   user: User = Depends(current_user), session=Depends(db)):
+                   user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         mv = version_row(session, ws, model_name, version)
         failures = check_gates(ws, mv, session=session, to_stage=body.stage, user=user) \
@@ -754,7 +754,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
 
     @app.get("/api/workspaces/{ws_name}/promotions")
     def list_promotions(ws_name: str, status: str | None = "pending", user: User = Depends(current_user),
-                        session=Depends(db)):
+                        session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         q = select(PromotionRequest).join(ModelVersion).where(ModelVersion.workspace_id == ws.id)
@@ -788,18 +788,18 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
 
     @app.post("/api/promotions/{request_id}/approve")
     def approve(request_id: str, body: DecisionIn, request: Request, user: User = Depends(current_user),
-                session=Depends(db)):
+                session=Depends(db, scope="function")):
         return decide(request_id, True, body, request, user, session)
 
     @app.post("/api/promotions/{request_id}/reject")
     def reject(request_id: str, body: DecisionIn, request: Request, user: User = Depends(current_user),
-               session=Depends(db)):
+               session=Depends(db, scope="function")):
         return decide(request_id, False, body, request, user, session)
 
     # ── monitoring ──────────────────────────────────────────────────────────
     @app.post("/api/workspaces/{ws_name}/models/{model_name}/monitoring", status_code=201)
     def post_monitoring(ws_name: str, model_name: str, body: MonitorIn, request: Request,
-                        user: User = Depends(current_user), session=Depends(db)):
+                        user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
         row = MonitorResult(workspace_id=ws.id, model_name=model_name, **body.model_dump())
@@ -812,7 +812,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
 
     @app.get("/api/workspaces/{ws_name}/models/{model_name}/monitoring")
     def get_monitoring(ws_name: str, model_name: str, limit: int = 200, user: User = Depends(current_user),
-                       session=Depends(db)):
+                       session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         return _jsonable(list(session.scalars(select(MonitorResult).where(
@@ -831,18 +831,18 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
 
     @app.get("/api/audit")
     def get_audit(workspace_name: str | None = None, limit: int = 500, user: User = Depends(current_user),
-                  session=Depends(db)):
+                  session=Depends(db, scope="function")):
         q = audit_query(session, user, workspace_name)
         return _jsonable(list(session.scalars(q.order_by(AuditEntry.id.desc()).limit(min(limit, 5000)))))
 
     @app.get("/api/audit/verify")
-    def verify_audit(user: User = Depends(current_user), session=Depends(db)):
+    def verify_audit(user: User = Depends(current_user), session=Depends(db, scope="function")):
         if not user.is_admin:
             raise AuthError(403, "Only platform admins can verify the audit log")
         return verify_audit_chain(session)
 
     @app.get("/api/audit/export", response_class=PlainTextResponse)
-    def export_audit(workspace_name: str | None = None, user: User = Depends(current_user), session=Depends(db)):
+    def export_audit(workspace_name: str | None = None, user: User = Depends(current_user), session=Depends(db, scope="function")):
         q = audit_query(session, user, workspace_name)
         lines = [json.dumps(_jsonable(e), default=str) for e in session.scalars(q.order_by(AuditEntry.id))]
         return PlainTextResponse("\n".join(lines) + "\n", media_type="application/x-ndjson")

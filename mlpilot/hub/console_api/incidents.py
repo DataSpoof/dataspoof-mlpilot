@@ -148,7 +148,7 @@ def add_incident_routes(app, d):
     @app.get("/api/workspaces/{ws_name}/console/incidents")
     def incidents_overview(ws_name: str, days: int = 7, selected: int | None = None, severity: str | None = None,
                            status: str | None = None, category: str | None = None, q: str | None = None,
-                           user: User = Depends(current_user), session=Depends(db)):
+                           user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         days = max(1, min(days, 90))
@@ -214,7 +214,7 @@ def add_incident_routes(app, d):
         }
 
     @app.post("/api/workspaces/{ws_name}/alerts", status_code=201)
-    def create_alert(ws_name: str, body: AlertIn, user: User = Depends(current_user), session=Depends(db)):
+    def create_alert(ws_name: str, body: AlertIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
         # alert fatigue: a repeat of an open, unacknowledged alert counts on that alert instead of raising another
@@ -251,7 +251,7 @@ def add_incident_routes(app, d):
         return {"id": a.id, "incident_id": inc.id if inc else None}
 
     @app.post("/api/workspaces/{ws_name}/incidents", status_code=201)
-    def create_incident(ws_name: str, body: IncidentIn, user: User = Depends(current_user), session=Depends(db)):
+    def create_incident(ws_name: str, body: IncidentIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
         inc = open_incident(session, ws.id, by=user.id, **body.model_dump())
@@ -260,7 +260,7 @@ def add_incident_routes(app, d):
         return {"id": inc.id, "key": f"INC-{inc.id}"}
 
     @app.patch("/api/incidents/{inc_id}")
-    def update_incident(inc_id: int, body: IncidentUpdate, user: User = Depends(current_user), session=Depends(db)):
+    def update_incident(inc_id: int, body: IncidentUpdate, user: User = Depends(current_user), session=Depends(db, scope="function")):
         inc, ws = incident_row(session, user, inc_id, "data_scientist")
         now = utcnow()
         tl = list(inc.timeline or [])
@@ -287,7 +287,7 @@ def add_incident_routes(app, d):
         return inc_json(session, inc, now)
 
     @app.post("/api/incidents/{inc_id}/analyze")
-    def analyze_incident(inc_id: int, user: User = Depends(current_user), session=Depends(db)):
+    def analyze_incident(inc_id: int, user: User = Depends(current_user), session=Depends(db, scope="function")):
         inc, ws = incident_row(session, user, inc_id, "data_scientist")
         inc.root_cause = analyze(session, inc)
         inc.timeline = [*(inc.timeline or []), {"at": iso(utcnow()), "event": "Root cause identified" if inc.root_cause.get("causes")
@@ -297,7 +297,7 @@ def add_incident_routes(app, d):
         return inc.root_cause
 
     @app.post("/api/incidents/{inc_id}/remediate")
-    def remediate_incident(inc_id: int, request: Request, user: User = Depends(current_user), session=Depends(db)):
+    def remediate_incident(inc_id: int, request: Request, user: User = Depends(current_user), session=Depends(db, scope="function")):
         """Run the playbook step for the identified cause: drift on a model -> queue a retraining job."""
         inc, ws = incident_row(session, user, inc_id, "data_scientist")
         cause = (inc.root_cause or {}).get("cause")

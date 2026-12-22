@@ -13,6 +13,7 @@ import re
 from collections import defaultdict
 
 from fastapi import Depends, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -77,7 +78,7 @@ def add_experiment_routes(app, d):
 
     # ── metric history ──────────────────────────────────────────────────────
     @app.post("/api/runs/{run_id}/metrics", status_code=201)
-    def log_metrics(run_id: str, body: MetricsIn, user: User = Depends(current_user), session=Depends(db)):
+    def log_metrics(run_id: str, body: MetricsIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         run, _ = run_row(session, user, run_id, "data_scientist")
         n = 0
         for k, v in body.metrics.items():
@@ -87,7 +88,7 @@ def add_experiment_routes(app, d):
         return {"accepted": n}
 
     @app.get("/api/runs/{run_id}/metrics")
-    def metric_history(run_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def metric_history(run_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         run, _ = run_row(session, user, run_id, "viewer")
         out: dict = defaultdict(list)
         for m in session.scalars(select(RunMetric).where(RunMetric.run_id == run.id).order_by(RunMetric.step, RunMetric.id)):
@@ -96,41 +97,47 @@ def add_experiment_routes(app, d):
 
     # ── artifacts ───────────────────────────────────────────────────────────
     @app.post("/api/runs/{run_id}/artifacts", status_code=201)
-    async def upload_artifact(run_id: str, name: str, request: Request, user: User = Depends(current_user), session=Depends(db)):
-        run, ws = run_row(session, user, run_id, "data_scientist")
-        if not _NAME.match(name) or ".." in name:
-            raise AuthError(422, "Artifact names use letters, digits, '_', '-', '.', '/' and spaces")
+    async def upload_artifact(run_id: str, name: str, request: Request, user: User = Depends(current_user), session=Depends(db, scope="function")):
+        # Read the body here, then do every database step in a worker thread: a blocking SQLite write on the
+        # event loop can wait 30 s for a lock whose holder needs the event loop to commit (a deadlock under load).
         blob = await request.body()
-        if len(blob) > MAX_ARTIFACT:
-            raise AuthError(413, "Artifacts are limited to 512 MB; store larger files in the lake and log their URI")
-        digest = sha256(blob)
-        a = session.scalar(select(RunArtifact).where(RunArtifact.run_id == run.id, RunArtifact.name == name))
-        if a is not None and a.sha256 == digest:
+
+        def save():
+            run, ws = run_row(session, user, run_id, "data_scientist")
+            if not _NAME.match(name) or ".." in name:
+                raise AuthError(422, "Artifact names use letters, digits, '_', '-', '.', '/' and spaces")
+            if len(blob) > MAX_ARTIFACT:
+                raise AuthError(413, "Artifacts are limited to 512 MB; store larger files in the lake and log their URI")
+            digest = sha256(blob)
+            a = session.scalar(select(RunArtifact).where(RunArtifact.run_id == run.id, RunArtifact.name == name))
+            if a is not None and a.sha256 == digest:
+                return {"id": a.id, "name": a.name, "size_bytes": a.size_bytes, "sha256": a.sha256}
+            # the store is immutable: a new version of a name gets its own (content-addressed) key
+            uri = store.put(blob, ws.id, "runs", run.id, f"{name.replace('/', '__')}.{digest[:12]}")
+            if a is None:
+                a = RunArtifact(run_id=run.id, name=name, uri=uri, size_bytes=len(blob), sha256=digest)
+                session.add(a)
+            else:
+                old = a.uri
+                a.uri, a.size_bytes, a.sha256 = uri, len(blob), digest
+                if name.startswith("checkpoints/") and hasattr(store, "delete"):   # superseded checkpoints aren't kept
+                    try:
+                        store.delete(old)
+                    except (OSError, ValueError):
+                        pass
+            session.flush()
             return {"id": a.id, "name": a.name, "size_bytes": a.size_bytes, "sha256": a.sha256}
-        # the store is immutable: a new version of a name gets its own (content-addressed) key
-        uri = store.put(blob, ws.id, "runs", run.id, f"{name.replace('/', '__')}.{digest[:12]}")
-        if a is None:
-            a = RunArtifact(run_id=run.id, name=name, uri=uri, size_bytes=len(blob), sha256=digest)
-            session.add(a)
-        else:
-            old = a.uri
-            a.uri, a.size_bytes, a.sha256 = uri, len(blob), digest
-            if name.startswith("checkpoints/") and hasattr(store, "delete"):   # superseded checkpoints aren't kept
-                try:
-                    store.delete(old)
-                except (OSError, ValueError):
-                    pass
-        session.flush()
-        return {"id": a.id, "name": a.name, "size_bytes": a.size_bytes, "sha256": a.sha256}
+
+        return await run_in_threadpool(save)
 
     @app.get("/api/runs/{run_id}/artifacts")
-    def list_artifacts(run_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def list_artifacts(run_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         run, _ = run_row(session, user, run_id, "viewer")
         return [{"id": a.id, "name": a.name, "size_bytes": a.size_bytes, "sha256": a.sha256, "created_at": iso(a.created_at)}
                 for a in session.scalars(select(RunArtifact).where(RunArtifact.run_id == run.id).order_by(RunArtifact.name))]
 
     @app.get("/api/runs/{run_id}/artifacts/{artifact_id}")
-    def get_artifact(run_id: str, artifact_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def get_artifact(run_id: str, artifact_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         run, _ = run_row(session, user, run_id, "viewer")
         a = session.get(RunArtifact, artifact_id)
         if a is None or a.run_id != run.id:
@@ -141,7 +148,7 @@ def add_experiment_routes(app, d):
 
     # ── reproducibility ─────────────────────────────────────────────────────
     @app.get("/api/runs/{run_id}/manifest")
-    def manifest(run_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def manifest(run_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         """Everything needed to reproduce a run: code version, parameters, data versions and fingerprints,
         the compute it ran on, its artifacts' checksums, and the models registered from it."""
         run, ws = run_row(session, user, run_id, "viewer")
@@ -173,7 +180,7 @@ def add_experiment_routes(app, d):
     # ── Experiments screen ──────────────────────────────────────────────────
     @app.get("/api/workspaces/{ws_name}/console/experiments")
     def experiments_view(ws_name: str, experiment: str | None = None, q: str | None = None, user: User = Depends(current_user),
-                         session=Depends(db)):
+                         session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         runs = list(session.scalars(select(Run).where(Run.workspace_id == ws.id).order_by(Run.started_at.desc()).limit(5000)))
@@ -273,7 +280,7 @@ def add_experiment_routes(app, d):
                 "note": "share of the metric's explained variation per parameter (random forest, permutation importance)"}
 
     @app.get("/api/workspaces/{ws_name}/console/experiments/compare")
-    def compare(ws_name: str, ids: str, user: User = Depends(current_user), session=Depends(db)):
+    def compare(ws_name: str, ids: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         want = [i for i in ids.split(",") if i][:10]

@@ -166,9 +166,13 @@ class AutoML:
             trial["score"] = float(np.mean(res["test_score"]))
             trial["std"] = float(np.std(res["test_score"]))
         except Exception as exc:          # a failing model shouldn't stop the search
-            trial["error"] = f"{type(exc).__name__}: {exc}"[:300]
+            from .models import PastDeadline
+            trial["error"] = str(exc) if isinstance(exc, PastDeadline) else f"{type(exc).__name__}: {exc}"[:300]
         trial["seconds"] = round(time.perf_counter() - start, 3)
         ok = trial["error"] is None
+        d = getattr(self, "_deadline", None)
+        if ok and d is not None and name != "baseline":
+            d.strict = True               # a model exists: fits that start after the deadline are skipped
         shown = f"{_shown(self.metric_, trial['score']):.4f} ± {trial['std']:.4f}" if ok else "failed"
         self._log(f"  {len(self.trials_) + 1:>3}. {name:<24} cv {_metric_label(self.metric_)} = {shown}"
                   f"  ({trial['seconds']:.1f}s)")
@@ -177,6 +181,16 @@ class AutoML:
 
     # ── search ──────────────────────────────────────────────────────────────
     def _search(self, X, y, splitter):
+        from .models import train_deadline
+        # the budget holds inside trials too: models built during the search stop growing at the deadline
+        with train_deadline(time.time() + self.time_budget) as deadline:
+            self._deadline = deadline
+            try:
+                return self._search_within_budget(X, y, splitter)
+            finally:
+                self._deadline = None
+
+    def _search_within_budget(self, X, y, splitter):
         specs = [s for s in model_specs(self.task_.task)
                  if (s.baseline or (s.name in self.include if self.include is not None else not s.opt_in))
                  and (self.exclude is None or s.name not in self.exclude)

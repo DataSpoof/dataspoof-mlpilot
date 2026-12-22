@@ -150,7 +150,7 @@ def add_image_routes(app, d):
         return e, ws
 
     @app.post("/api/workspaces/{ws_name}/images", status_code=201)
-    def register_image(ws_name: str, body: ImageIn, user: User = Depends(current_user), session=Depends(db)):
+    def register_image(ws_name: str, body: ImageIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         """Register a built image (or a new build of an existing tag); counts as one build."""
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
@@ -172,13 +172,13 @@ def add_image_routes(app, d):
         return image_json(session, im)
 
     @app.post("/api/images/{image_id}/events", status_code=202)
-    def image_event(image_id: str, body: EventIn, user: User = Depends(current_user), session=Depends(db)):
+    def image_event(image_id: str, body: EventIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         im, _ = image_row(session, user, image_id, "data_scientist")
         session.add(MetricPoint(workspace_id=im.workspace_id, entity=f"image:{im.id}", name=f"{body.kind}s", value=float(body.count)))
         return {"accepted": body.count}
 
     @app.put("/api/images/{image_id}/scan")
-    def put_scan(image_id: str, body: ScanIn, user: User = Depends(current_user), session=Depends(db)):
+    def put_scan(image_id: str, body: ScanIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         im, ws = image_row(session, user, image_id, "data_scientist")
         im.scan = _scan_summary(body.findings, body.counts, body.scanner)
         audit(session, user.email or user.subject, "image.scanned", workspace=ws.name, target=f"{im.name}:{im.tag}",
@@ -186,7 +186,7 @@ def add_image_routes(app, d):
         return image_json(session, im)
 
     @app.post("/api/images/{image_id}/scan/run", status_code=202)
-    def run_scan(image_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def run_scan(image_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         im, ws = image_row(session, user, image_id, "data_scientist")
         trivy = shutil.which("trivy")
         if trivy is None:
@@ -218,12 +218,12 @@ def add_image_routes(app, d):
         return {"id": iid, "status": "pending"}
 
     @app.get("/api/images/{image_id}")
-    def get_image(image_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def get_image(image_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         im, _ = image_row(session, user, image_id, "viewer")
         return image_json(session, im, detail=True)
 
     @app.post("/api/workspaces/{ws_name}/environments", status_code=201)
-    def create_env(ws_name: str, body: EnvIn, user: User = Depends(current_user), session=Depends(db)):
+    def create_env(ws_name: str, body: EnvIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
         if session.scalar(select(PythonEnv).where(PythonEnv.workspace_id == ws.id, PythonEnv.name == body.name)):
@@ -256,14 +256,14 @@ def add_image_routes(app, d):
         return env_json(e)
 
     @app.get("/api/environments/{env_id}")
-    def get_env(env_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def get_env(env_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         e, _ = env_row(session, user, env_id, "viewer")
         images = list(session.scalars(select(ContainerImage).where(ContainerImage.environment_id == e.id)))
         return {**env_json(e), "package_list": e.packages, "created_by": person(session, e.created_by),
                 "images": [image_json(session, i) for i in images], "dockerfile": dockerfile_for(e)}
 
     @app.get("/api/environments/{env_id}/dockerfile", response_class=PlainTextResponse)
-    def env_dockerfile(env_id: str, base: str | None = None, user: User = Depends(current_user), session=Depends(db)):
+    def env_dockerfile(env_id: str, base: str | None = None, user: User = Depends(current_user), session=Depends(db, scope="function")):
         e, _ = env_row(session, user, env_id, "viewer")
         if base is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.\-/:@]{0,199}", base):
             raise AuthError(422, "base must be an image reference")
@@ -272,7 +272,7 @@ def add_image_routes(app, d):
     # ── Images & Environments screen ────────────────────────────────────────
     @app.get("/api/workspaces/{ws_name}/console/images")
     def images_view(ws_name: str, days: int = 7, selected: str | None = None, user: User = Depends(current_user),
-                    session=Depends(db)):
+                    session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         days = max(1, min(days, 90))

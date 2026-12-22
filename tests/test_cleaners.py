@@ -140,6 +140,19 @@ def test_group_rare_categories_handles_unseen_and_null():
     assert out["city"].to_list() == ["Delhi", "Other", "Other", None]
 
 
+def test_fix_category_typos_corrects_clear_misspellings_only():
+    df = pl.DataFrame({"shelf": ["Medium"] * 60 + ["Bad"] * 30 + ["Good"] * 30 + ["Ba", "Goo", "medium", "Medim"],
+                       "sex": ["Male"] * 60 + ["Female"] * 60 + ["Fmale"] * 4,           # as close to both: unchanged
+                       "code": ["A10"] * 120 + ["A1"] * 4})                              # codes: never changed
+    pipe = _fit(ac.FixCategoryTypos(), df)
+    out = pipe.transform(df)
+    assert out["shelf"].value_counts(sort=True).rows() == [("Medium", 62), ("Bad", 31), ("Good", 31)]
+    assert out["sex"].to_list()[-4:] == ["Fmale"] * 4 and out["code"].to_list()[-1] == "A1"
+    # in the default pipeline the misspellings are fixed before rare values are grouped, so nothing becomes "Other"
+    full = ac.default_cleaning_pipeline(clip_outliers=False).fit_transform(df.select("shelf").with_row_index("row"))
+    assert set(full["shelf"]) == {"Medium", "Bad", "Good"}
+
+
 def test_onehot_has_stable_columns_and_zeros_for_unseen():
     pipe = _fit(ac.EncodeCategorical(method="onehot"), pl.DataFrame({"c": ["a", "b", "a"]}))
     out = pipe.transform(pl.DataFrame({"c": ["z", "a", None]}))
@@ -209,3 +222,35 @@ def test_rare_grouping_leaves_free_text_alone_so_new_texts_keep_their_meaning():
     model = ac.AutoML("sentiment", time_budget=10, max_trials=2, include=["logistic_regression"], cv=3,
                       verbose=False).fit(df.head(30))
     assert model.evaluate(df.tail(10))["accuracy"] >= 0.9
+
+
+def test_drop_columns_keeps_whole_number_amounts_but_drops_ids():
+    """Whole-number amounts (income, loan, price in rupees) are nearly unique but are features; identifiers are
+    dropped by name or because they run as a dense sequence (found in an end-to-end test: a loan-default model lost
+    Monthly_Income and Loan_Amount as "ID-like")."""
+    import random
+    from mlpilot.cleaners import DropColumns
+    random.seed(0)
+    n = 500
+    df = pl.DataFrame({"Customer_ID": list(range(10001, 10001 + n)), "row": list(range(n)),
+                       "AccountNo": random.sample(range(10**9), n), "OrderId": random.sample(range(10**6), n),
+                       "code": [f"C{i}" for i in range(n)],
+                       "Monthly_Income": random.sample(range(18000, 250000), n),
+                       "Loan_Amount": random.sample(range(50000, 2500000), n), "Price": random.sample(range(100, 999999), n),
+                       "Paid": random.sample(range(10**7), n), "Age": [random.randint(21, 65) for _ in range(n)]})
+    out = DropColumns().fit(df).transform(df)
+    assert {"Monthly_Income", "Loan_Amount", "Price", "Paid", "Age"} <= set(out.columns)
+    assert not {"Customer_ID", "row", "AccountNo", "OrderId", "code"} & set(out.columns)
+
+
+def test_fix_category_typos_catches_a_misspelling_typed_often():
+    """A misspelling one clerk types every day passes 1% ("Salried": 18 of 1,500 rows, found in an end-to-end test);
+    it is fixed when one letter away from a far more common category, while "Male" is never turned into "Female"."""
+    from mlpilot.cleaners import FixCategoryTypos, _one_edit
+    df = pl.DataFrame({"Employment": ["Salaried"] * 795 + ["Self-employed"] * 422 + ["Business"] * 265 + ["Salried"] * 18,
+                       "Gender": ["Female"] * 1440 + ["Male"] * 60})
+    out = FixCategoryTypos().fit(df).transform(df)
+    assert sorted(out["Employment"].unique().to_list()) == ["Business", "Salaried", "Self-employed"]
+    assert sorted(out["Gender"].unique().to_list()) == ["Female", "Male"]
+    assert _one_edit("Salried", "Salaried") and _one_edit("Slaaried", "Salaried") and _one_edit("Salarid", "Salaried")
+    assert not _one_edit("Male", "Female") and not _one_edit("Salaried", "Salaried")

@@ -54,6 +54,8 @@ class Substitution:
     requested_quality: float | None
     sample_rows: int | None
     alternatives: list
+    smallest_memory: int | None = None      # peak RAM of the smallest plan, for when nothing fits
+    memory_limit: int | None = None         # max_memory
     approved: str | None = None
     approved_by: str | None = None
     approved_at: str | None = None
@@ -80,9 +82,17 @@ class Substitution:
         rq = "not measured" if self.requested_quality is None else f"{self.requested_quality:.4f}"
         basis = f" on the same {self.sample_rows:,}-row pilot sample" if self.sample_rows else ""
         lines.append(f"  {self.requested} would score {self.metric} {rq}{basis} (if it had the memory)")
-        lines.append("  alternatives (trained on the same sample, scored on the same holdout):")
-        for i, a in enumerate(self.alternatives, 1):
-            lines.append(f"   {i}. {a['plan']}: {a['tradeoff']}")
+        if self.alternatives:
+            lines.append("  alternatives (trained on the same sample, scored on the same holdout):")
+            for i, a in enumerate(self.alternatives, 1):
+                lines.append(f"   {i}. {a['plan']}: {a['tradeoff']}")
+        else:
+            need = f" (the smallest plan needs ~{format_size(self.smallest_memory)} peak RAM" if self.smallest_memory else ""
+            lim = f", max_memory is {format_size(self.memory_limit)})" if need and self.memory_limit else (")" if need else "")
+            lines.append(f"  no alternative fits either{need}{lim}: raise max_memory or free memory on this machine, "
+                         "then run it again")
+            if not self.approved:
+                return "\n".join(lines)
         if self.approved:
             lines.append(f"  approved: {self.approved} by {self.approved_by} at {self.approved_at}")
         else:
@@ -131,4 +141,6 @@ def propose_substitution(planset, requested: str) -> Substitution | None:
     return Substitution(requested=requested, requested_label=spec.label, reason=reason,
                         requested_memory=(req.est_peak_memory if req else 0), working_budget=planset.budget.working_bytes,
                         metric=planset.metric, higher_is_better=hib, requested_quality=rq, sample_rows=sample_rows,
-                        alternatives=out)
+                        alternatives=out,
+                        smallest_memory=min((p.est_peak_memory for p in planset.plans if p.est_peak_memory), default=None),
+                        memory_limit=getattr(planset.budget, "memory_bytes", None))

@@ -102,7 +102,7 @@ def add_drift_routes(app, d):
         return df.sample(n, seed=0) if df.height > n else df
 
     @app.post("/api/workspaces/{ws_name}/drift/reports", status_code=201)
-    def create_drift_report(ws_name: str, body: DriftIn, user: User = Depends(current_user), session=Depends(db)):
+    def create_drift_report(ws_name: str, body: DriftIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
         ref_ds, cur_ds = session.get(Dataset, body.reference_dataset_id), session.get(Dataset, body.current_dataset_id)
@@ -130,7 +130,7 @@ def add_drift_routes(app, d):
                 "drifted_features": [f["feature"] for f in out["features"] if f["level"] in ("moderate", "high")]}
 
     @app.get("/api/drift/reports/{report_id}")
-    def get_drift_report(report_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def get_drift_report(report_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         r = session.get(DriftReportRow, report_id)
         if r is None:
             raise AuthError(404, "Report not found")
@@ -141,7 +141,7 @@ def add_drift_routes(app, d):
 
     @app.get("/api/workspaces/{ws_name}/console/drift")
     def drift_overview(ws_name: str, days: int = 7, dataset: str | None = None, feature: str | None = None,
-                       user: User = Depends(current_user), session=Depends(db)):
+                       user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         days = max(1, min(days, 90))

@@ -49,10 +49,10 @@ export function EndpointBox({ endpoint, name }: { endpoint?: string | null; name
   const base = typeof window !== "undefined" ? window.location.origin : "";
   const url = endpoint?.startsWith("http") ? endpoint : `${base}${endpoint || `/v1/predict/${name}`}`;
   const snippet = {
-    curl: `curl -X POST ${url} \\\n  -H "X-API-Key: $AC_API_KEY" -H "Content-Type: application/json" \\\n  -d '{"records": [{...}]}'`,
-    python: `import requests\nr = requests.post("${url}", headers={"X-API-Key": KEY},\n                  json={"records": [{...}]})\nprint(r.json()["predictions"])`,
-    java: `HttpRequest req = HttpRequest.newBuilder(URI.create("${url}"))\n  .header("X-API-Key", key).header("Content-Type", "application/json")\n  .POST(BodyPublishers.ofString("{\\"records\\": [...]}")).build();`,
-    node: `const r = await fetch("${url}", { method: "POST",\n  headers: { "X-API-Key": key, "Content-Type": "application/json" },\n  body: JSON.stringify({ records: [/* ... */] }) });`,
+    curl: `curl -X POST ${url} \\\n  -H "Authorization: Bearer $MLPILOT_TOKEN" -H "Content-Type: application/json" \\\n  -d '{"records": [{...}]}'`,
+    python: `import os, requests\nr = requests.post("${url}", headers={"Authorization": f"Bearer {os.environ['MLPILOT_TOKEN']}"},\n                  json={"records": [{...}]})\nprint(r.json()["predictions"])`,
+    java: `HttpRequest req = HttpRequest.newBuilder(URI.create("${url}"))\n  .header("Authorization", "Bearer " + token).header("Content-Type", "application/json")\n  .POST(BodyPublishers.ofString("{\\"records\\": [...]}")).build();`,
+    node: `const r = await fetch("${url}", { method: "POST",\n  headers: { Authorization: \`Bearer \${token}\`, "Content-Type": "application/json" },\n  body: JSON.stringify({ records: [/* ... */] }) });`,
   } as Record<string, string>;
   return (
     <div>

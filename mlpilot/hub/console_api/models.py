@@ -103,7 +103,7 @@ def add_model_routes(app, d):
 
     @app.put("/api/workspaces/{ws_name}/models/{model_name}/versions/{version}/details")
     def set_details(ws_name: str, model_name: str, version: int, body: DetailsIn, user: User = Depends(current_user),
-                    session=Depends(db)):
+                    session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
         mv = d.version_row(session, ws, model_name, version)
@@ -114,7 +114,7 @@ def add_model_routes(app, d):
 
     @app.get("/api/workspaces/{ws_name}/console/models")
     def models_overview(ws_name: str, selected: str | None = None, q: str | None = None, page: int = 1, page_size: int = 8,
-                        user: User = Depends(current_user), session=Depends(db)):
+                        user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         now, start, _ = window(30)
@@ -178,7 +178,7 @@ def add_model_routes(app, d):
 
     @app.get("/api/workspaces/{ws_name}/console/models/compare")
     def compare_models(ws_name: str, versions: str | None = None, task: str | None = None, user: User = Depends(current_user),
-                       session=Depends(db)):
+                       session=Depends(db, scope="function")):
         """``versions="churn_xgb:3,churn_lgbm:2"`` (default: the latest version of up to 4 models of one task)."""
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
@@ -227,7 +227,7 @@ def add_model_routes(app, d):
 
     @app.get("/api/workspaces/{ws_name}/console/model-monitoring")
     def model_monitoring(ws_name: str, model: str | None = None, days: int = 7, metric: str = "auc",
-                         user: User = Depends(current_user), session=Depends(db)):
+                         user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         days = max(1, min(days, 90))
@@ -308,7 +308,7 @@ def add_model_routes(app, d):
 
     # ── search & notifications ──────────────────────────────────────────────
     @app.get("/api/workspaces/{ws_name}/console/search")
-    def search(ws_name: str, q: str, user: User = Depends(current_user), session=Depends(db)):
+    def search(ws_name: str, q: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         like = f"%{q[:100]}%"
@@ -336,7 +336,7 @@ def add_model_routes(app, d):
         return dedup[:25]
 
     @app.get("/api/workspaces/{ws_name}/console/notifications")
-    def notifications(ws_name: str, user: User = Depends(current_user), session=Depends(db)):
+    def notifications(ws_name: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         alerts = list(session.scalars(select(Alert).where(Alert.workspace_id == ws.id, Alert.acknowledged.is_(False))
@@ -347,7 +347,7 @@ def add_model_routes(app, d):
                 "alerts": [{"id": a.id, "severity": a.severity, "title": a.title, "at": iso(a.created_at)} for a in alerts]}
 
     @app.post("/api/alerts/{alert_id}/ack")
-    def ack_alert(alert_id: int, user: User = Depends(current_user), session=Depends(db)):
+    def ack_alert(alert_id: int, user: User = Depends(current_user), session=Depends(db, scope="function")):
         a = session.get(Alert, alert_id)
         if a is None:
             raise AuthError(404, "Alert not found")

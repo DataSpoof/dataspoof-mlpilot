@@ -111,12 +111,12 @@ def default_period(df, model: SemanticModel) -> dict | None:
 
 
 def auto_dashboard(df: pl.DataFrame, *, name: str | None = None, target: str | None = None, currency: str | None = None,
-                   model: SemanticModel | None = None, k: int = 8, period: dict | str | None = "auto") -> tuple:
+                   model: SemanticModel | None = None, k: int = 10, period: dict | str | None = "auto") -> tuple:
     """Build a dashboard for ``df``. Returns ``(Dashboard, SemanticModel)``."""
     model = model or infer(df, target=target, currency=currency)
     tiles = C.recommend(model, df, k=k)
     tr = default_period(df, model) if period == "auto" else ({"period": period} if isinstance(period, str) else period)
-    kpis = [kp.id for kp in model.kpis][:4]
+    kpis = [kp.id for kp in model.kpis][:5]
     d = Dashboard(name=name or "Business overview", tiles=tiles, kpis=kpis,
                   filters={"time_range": tr, "filters": []},
                   description=f"Generated from {model.rows:,} rows and {len(model.columns)} columns.")
@@ -272,7 +272,16 @@ def render(dash: Dashboard, df, model: SemanticModel, *, filters: dict | None = 
     lf = df.lazy() if prepared else model.prepare(df)
     f = {**dash.filters, **(filters or {})}
     f = _clean_filters(f)
-    k = kpis(lf, model, dash.kpis or None, filters=f, prepared=True)
+    wanted, notices = list(dash.kpis or []), []
+    known = [x.id for x in model.kpis]
+    if any(x not in known for x in wanted):
+        # KPIs come from what the columns mean, which can change (new data, a newer MLPilot): a dashboard saved
+        # with a KPI the data no longer defines still opens, with today's headline numbers in the gaps
+        kept = [x for x in wanted if x in known]
+        wanted = kept + [x for x in known if x not in kept][:len(wanted) - len(kept)]
+        notices.append("Some headline numbers saved with this dashboard no longer match the data; showing the "
+                       "current ones. Use Rebuild to refresh the whole dashboard.")
+    k = kpis(lf, model, wanted or None, filters=f, prepared=True)
     tiles = []
     for t in dash.tiles:
         data = C.materialize(t, lf, model, f, prepared=True)
@@ -281,6 +290,8 @@ def render(dash: Dashboard, df, model: SemanticModel, *, filters: dict | None = 
            "kpis": k["cards"], "spark_periods": k["spark_periods"], "tiles": tiles,
            "alerts": check_alerts(dash, k["cards"]), "currency": model.currency,
            "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
+    if notices:
+        out["notices"] = notices
     if with_insights:
         from .query import apply_filters
         spec = validate({"measures": [{"column": "*", "agg": "count"}], "filters": f.get("filters", [])}, model)

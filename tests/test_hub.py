@@ -292,3 +292,33 @@ def test_hub_client_end_to_end(tmp_path, model_and_data):
     finally:
         server.should_exit = True
         th.join(timeout=10)
+
+
+def test_audit_chain_survives_concurrent_writers(tmp_path):
+    """Concurrent requests appending audit entries must not fork the hash chain on SQLite (found in an end-to-end
+    test: two actions in the same second both linked to the same entry and verify reported the log broken)."""
+    import threading
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from mlpilot.hub.db import Base
+    from mlpilot.hub.security import audit, verify_audit_chain
+    eng = create_engine(f"sqlite:///{tmp_path / 'a.db'}", connect_args={"timeout": 30, "check_same_thread": False})
+    Base.metadata.create_all(eng)
+    S = sessionmaker(eng)
+    start = threading.Barrier(8)
+
+    def writer(i):
+        start.wait()
+        for k in range(10):
+            with S() as s:
+                audit(s, f"user{i}", "test.write", target=str(k))
+                s.commit()
+
+    threads = [threading.Thread(target=writer, args=(i,)) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    with S() as s:
+        res = verify_audit_chain(s)
+    assert res["valid"] is True and res["entries"] == 80, res

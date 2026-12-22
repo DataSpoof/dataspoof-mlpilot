@@ -42,6 +42,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import threading
 import time
 import uuid
@@ -51,6 +52,7 @@ from typing import Any, Callable
 
 import polars as pl
 
+from ..core.numbers import CURRENCY, GAP_MARKERS
 from ..quality.checks import jsonable
 from .scoring import expected_columns, model_inputs, resolve_model
 
@@ -124,8 +126,11 @@ def validate_records(records: list, schema: dict, columns: list) -> list:
             if v is None or not t.startswith(_NUMERIC):
                 continue
             if isinstance(v, bool) or not isinstance(v, (int, float)):
+                text = re.sub(CURRENCY, "", str(v).strip()).strip().replace(",", "")
+                if str(v).strip().lower() in GAP_MARKERS:
+                    continue                              # "NA", "-", "?": read as missing, not an error
                 try:
-                    float(str(v).replace(",", ""))
+                    float(text)
                 except ValueError:
                     problems.append(f"record {i}: {c}={v!r} is not a number")
         if len(problems) >= 20:
@@ -837,6 +842,9 @@ def serve(model, host: str = "127.0.0.1", port: int = 8000, **kw):
 
     app = make_app(model, **kw)
     httpd = make_server(host, port, app, server_class=_Server, handler_class=_Quiet)
+    # "localhost" resolves to ::1 first on Windows and many Linux systems; with only 127.0.0.1 listening, each new
+    # connection waits ~2 s for the IPv6 attempt to fail. Listen on the IPv6 loopback too (still local-only).
+    also = _ipv6_loopback(httpd.server_port, app, _Server, _Quiet) if host in ("127.0.0.1", "localhost") else None
     print(f"Serving {app.metadata.get('name') or 'model'} on http://{host}:{httpd.server_port} "  # type: ignore[attr-defined]
           f"(POST /predict, GET /metadata, GET /metrics, GET /health) - Ctrl+C to stop", flush=True)
     try:
@@ -845,3 +853,24 @@ def serve(model, host: str = "127.0.0.1", port: int = 8000, **kw):
         pass
     finally:
         httpd.server_close()
+        if also is not None:
+            also.shutdown()
+            also.server_close()
+
+
+def _ipv6_loopback(port: int, app, server_class, handler_class):
+    """A second listener on [::1]:port serving the same app in a background thread, or None without IPv6."""
+    import socket
+    from wsgiref.simple_server import make_server
+    if not socket.has_ipv6:
+        return None
+
+    class _Server6(server_class):
+        address_family = socket.AF_INET6
+
+    try:
+        srv = make_server("::1", port, app, server_class=_Server6, handler_class=handler_class)
+    except OSError:
+        return None                                   # IPv6 disabled, or the port is taken on ::1
+    threading.Thread(target=srv.serve_forever, name="ipv6-loopback", daemon=True).start()
+    return srv

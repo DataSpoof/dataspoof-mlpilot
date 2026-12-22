@@ -160,10 +160,16 @@ def _entry_hash(prev: str, ts: str, actor: str, action: str, workspace, target, 
 
 def audit(session, actor: str, action: str, *, workspace: str | None = None, target: str | None = None,
           details: dict | None = None, ip: str | None = None) -> AuditEntry:
-    if session.get_bind().dialect.name == "postgresql":
+    dialect = session.get_bind().dialect.name
+    if dialect == "postgresql":
         # serialise appends across server processes so the chain can't fork (released at commit)
         from sqlalchemy import text
         session.execute(text("SELECT pg_advisory_xact_lock(7426001)"))
+    elif dialect == "sqlite":
+        # take SQLite's write lock before reading the chain's head (held to commit): reads alone run outside a
+        # transaction, so two concurrent requests could both link to the same entry and fork the chain
+        from sqlalchemy import text
+        session.execute(text("UPDATE audit_log SET id = id WHERE id = -1"))
     last = session.scalar(select(AuditEntry).order_by(AuditEntry.id.desc()).limit(1))
     prev = last.hash if last else GENESIS
     ts = utcnow().replace(microsecond=0)

@@ -65,7 +65,7 @@ def add_fleet_routes(app, d):
         return c, ws
 
     @app.patch("/api/compute/clusters/{cluster_id}")
-    def patch_cluster(cluster_id: str, body: ClusterPatch, user: User = Depends(current_user), session=Depends(db)):
+    def patch_cluster(cluster_id: str, body: ClusterPatch, user: User = Depends(current_user), session=Depends(db, scope="function")):
         c, ws = cluster_row(session, user, cluster_id, "admin")
         changed = body.model_dump(exclude_none=True)
         if "autoscaling" in changed:
@@ -87,7 +87,7 @@ def add_fleet_routes(app, d):
     # ── Clusters screen ────────────────────────────────────────────────────
     @app.get("/api/workspaces/{ws_name}/console/clusters")
     def clusters_view(ws_name: str, days: int = 7, selected: str | None = None, user: User = Depends(current_user),
-                      session=Depends(db)):
+                      session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         days = max(1, min(days, 90))
@@ -153,7 +153,7 @@ def add_fleet_routes(app, d):
     @app.get("/api/workspaces/{ws_name}/console/jobs")
     def jobs_view(ws_name: str, days: int = 7, kind: str | None = None, status: str | None = None, cluster: str | None = None,
                   project: str | None = None, q: str | None = None, page: int = 1, per_page: int = 8,
-                  selected: str | None = None, user: User = Depends(current_user), session=Depends(db)):
+                  selected: str | None = None, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         days = max(1, min(days, 90))

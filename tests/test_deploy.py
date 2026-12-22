@@ -178,3 +178,50 @@ def test_cli(tmp_path, data, model, capsys):
     assert main(["--registry", str(tmp_path / "reg"), "docker", "--model", "m:staging",
                  "--out", str(tmp_path / "ctx")]) == 0
     assert (tmp_path / "ctx" / "Dockerfile").exists()
+
+
+def test_model_trained_on_numbers_scores_amounts_written_as_text():
+    """A model trained on cleaned amounts must score the raw rows people have: "1,20,000", "₹5,00,000",
+    "Rs. 75,000/-", "NA" (found in an end-to-end test: the server returned 422 for Indian-format amounts)."""
+    from mlpilot.automl import AutoML
+    from mlpilot.deploy.scoring import expected_columns
+    from mlpilot.deploy.server import _scorer, validate_records
+    rng = np.random.default_rng(0)
+    n = 300
+    income = rng.integers(15_000, 300_000, n)
+    loan = rng.integers(50_000, 3_000_000, n)
+    y = np.where(loan / income > 12, "Yes", "No")
+    df = pl.DataFrame({"Monthly_Income": income, "Loan_Amount": loan, "Defaulted": y})
+    model = AutoML(target="Defaulted", time_budget=20, include=["logistic_regression"], max_trials=2, cv=3, seed=0,
+                    verbose=False).fit(df)
+    predict = _scorer(model)
+    as_text = predict([{"Monthly_Income": "1,20,000", "Loan_Amount": "₹5,00,000"}])
+    as_numbers = predict([{"Monthly_Income": 120000, "Loan_Amount": 500000}])
+    assert as_text["probabilities"] == as_numbers["probabilities"]
+    schema = model.preprocess_.input_schema_
+    cols = expected_columns(model)
+    assert validate_records([{"Monthly_Income": "NA", "Loan_Amount": "Rs. 75,000/-"}], schema, cols) == []
+    assert validate_records([{"Monthly_Income": "lots", "Loan_Amount": "INR 2500"}], schema, cols) == [
+        "record 0: Monthly_Income='lots' is not a number"]
+
+
+def test_dev_server_answers_on_ipv6_loopback_too(model):
+    """"localhost" resolves to ::1 first on Windows; with only 127.0.0.1 listening, every new connection waited
+    ~2 s for the IPv6 attempt to fail (found in an end-to-end test: 2.3 s per request via localhost)."""
+    import socket
+    from wsgiref.simple_server import WSGIRequestHandler, WSGIServer
+    from mlpilot.deploy.server import _ipv6_loopback, make_app
+    if not socket.has_ipv6:
+        pytest.skip("no IPv6 on this machine")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    srv = _ipv6_loopback(port, make_app(model), WSGIServer, WSGIRequestHandler)
+    if srv is None:
+        pytest.skip("IPv6 loopback unavailable")
+    try:
+        with urllib.request.urlopen(f"http://[::1]:{port}/health", timeout=5) as r:
+            assert r.status == 200
+    finally:
+        srv.shutdown()
+        srv.server_close()

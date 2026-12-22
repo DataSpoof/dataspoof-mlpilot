@@ -5,6 +5,109 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
 
 ## [Unreleased]
 
+### Fixed: found by an end-to-end test, from upload to a live deployment
+- **A deployment's endpoint answered "page not found".** The Hub recorded `/v1/predict/<name>` for every
+  deployment but nothing served it, so opening it showed the Console's 404 page. The Hub now serves its live
+  deployments there: `POST` scores `{"records": [...]}` with the deployed model (fetched, checked against its
+  checksum and loaded once), `GET` shows the model, its input columns and an example request. It takes a Hub
+  token (`Authorization: Bearer` or `X-API-Key`) with the viewer role, follows canary and shadow traffic, answers
+  503 while paused and says when a stopped deployment was stopped. Every call is recorded as the deployment's
+  traffic, latency and request log, so the Deployments page shows real use. The Console's code snippets now
+  send a Hub token.
+- **A notebook could read the Hub's database and other users' files.** Kernels ran with the Hub's own file
+  access. Each kernel is now held to its own folder: in a bubblewrap sandbox on Linux (enforced by the operating
+  system), else by a guard in Python that blocks files outside the folder, other programs and other processes'
+  environments, in the kernel and in every Python process it starts (joblib workers included). Polars, pandas,
+  PyArrow, DuckDB and SQLite are covered. `AC_HUB_KERNEL_SANDBOX` chooses (`auto`, `bwrap`, `guard`, `off`) and
+  `AC_HUB_KERNEL_READ_PATHS` adds read-only folders.
+- **AutoML could run far past its time budget.** The budget was checked only between trials, so one slow trial
+  could take 1,836 seconds against a 120-second budget. Models built during the search now stop growing at the
+  deadline (boosting stops adding rounds, forests stop adding trees), and once one model has been scored, later
+  trials are skipped. The final model is the plain library estimator, trained in full.
+- **Uploading the same file again made another pair of dashboards.** Each upload is a new version of the dataset,
+  and dashboards were looked up on that version only (one test was left with six identical pairs). The raw and
+  cleaned dashboards now move forward to the new version; the previous layout is kept as a version to restore.
+  Asking for a pair under a different name still makes a new one.
+- **ZeroGPU printed an empty list when nothing fit the memory budget.** It now says no alternative fits, how much
+  memory the smallest plan needs and that `max_memory` must go up.
+- **Income and loan amounts were dropped as "IDs".** Any whole-number column that was 95% unique counted as an
+  identifier, so rupee amounts (income, loan size, price) never reached the model. A nearly unique whole-number
+  column is now an ID only if its name says so (`Customer_ID`, `AccountNo`, `sku`) or it runs as a dense sequence.
+- **Training could hang on a busy server.** Every run asked for all CPU cores, and so did random forests, LightGBM
+  and XGBoost (`n_jobs=-1`); with other work on the machine their threads starved each other (a 2-second step took
+  11 minutes, a 9-second LightGBM fit 30). Each Hub run now gets a quarter of the cores, or one when the machine is
+  busy; set `AC_HUB_RUN_THREADS`, or `MLPILOT_TRAIN_THREADS` outside the Hub.
+- **Runs left "running" forever after a Hub restart.** A run whose process is gone is marked failed at start-up
+  with the reason ("Interrupted: the Hub stopped while this run was in progress").
+- **The audit log could fork on SQLite.** Two actions in the same moment could both link to the same entry, and
+  verification then reported the log broken. Appends now take the write lock first (PostgreSQL already did).
+- **"OK" before the data was saved.** Changes were committed after the response was sent, so a client could
+  read stale data right after a success (2 in 20 tries), or be told "saved" when the save then failed. Every
+  endpoint now commits before it answers.
+- **Artifact uploads could stall for 30 s and fail** ("database is locked") when a worker uploaded a checkpoint
+  while another request was saving: the upload waited for SQLite on the server's event loop, which the other
+  request needed in order to finish. The upload now does its database work off the event loop.
+- **`http://localhost` was 2 seconds slower per request** than `http://127.0.0.1` for a model served with
+  `python -m mlpilot.deploy serve`: Windows tries the IPv6 loopback first and the server listened only on IPv4.
+  It now listens on both loopbacks (still local-only), and a prediction takes about 45 ms either way.
+- **The first Tab press in a notebook showed no completions.** Completion gave up after one quiet second, and
+  the first one in a session loads the completion library, which takes longer; it now waits up to 8 seconds.
+- **Notebook and console sessions inherited the Hub's secrets** (database URL, cloud keys, API keys). They now
+  get only safe settings and the user's own short-lived token; `AC_HUB_KERNEL_ENV_ALLOW` lets named variables through.
+- Uploads read `₹1,20,000`, `Rs. 5,000`, `INR 2500`, `75,000/-`, `$1,200.50` and `€ 3` as numbers, not text.
+  Deployed models read them the same way: a model trained on cleaned amounts gave 422 for a raw row with
+  `"Loan_Amount": "₹5,00,000"`; it now scores it exactly as it scores `500000`, and `"NA"` or `"-"` counts as missing.
+- **A misspelling typed often stayed in the "cleaned" data.** Typo correction only looked at values under 1% of a
+  column, so "Salried" (18 of 1,500 rows) survived. Values up to 5% are corrected now when they are one letter
+  away from a category at least ten times as common; "Male" is never turned into "Female".
+- **Loan data was reported as revenue.** AutoBI read any column with "income" or "amount" in its name as revenue,
+  so a lender's overview showed "Total Revenue" as the sum of applicants' salaries. A person's income
+  ("Monthly_Income", "Applicant_Income") is now averaged, money lent or owed ("Loan_Amount", "EMI_Amount",
+  "Claim_Amount") is its own total, and sales columns ("Sales_Amount", "Total_Income") are still revenue. Amounts
+  are no longer mistaken for IDs either: a loan overview now leads with Total Loan Amount and Avg Monthly Income.
+- **A saved dashboard could open as a blank page** when the data no longer defined one of its KPIs. It now opens
+  with the current headline numbers in the gaps and a note to Rebuild; a dashboard that can't be drawn at all
+  explains why and offers Rebuild instead of crashing.
+- **"Monthly Spend by City" failed** with "no date column, so there's no trend": the "monthly" in a column's
+  name was read as a request for a monthly trend. Words inside column names no longer pick the chart.
+- "Ask MLPilot AI" suggests questions about the data at hand ("Loan Amount by City", "Top 5 Employment by Loan
+  Amount") instead of the same sales examples on every dashboard, and each one is checked to have an answer.
+- Filters read "City: All" rather than "All Defaulteds".
+- Console: the Alerts & Incidents page no longer runs off the screen on laptop widths; notebook headings keep
+  underscores inside names (`e2e_loan_check` showed as "e2eloancheck", with "loan" in italics); Deploy Model opens on the environment the
+  model is cleared for, not on a failed Production check, and names the deployment after the version
+  being deployed (it always said "-v1").
+
+### Added: Quick Start, from a raw file to answers in one go
+- A new **Quick Start** page (first in the sidebar, and the main button on Home) for teams without a data
+  scientist: upload a CSV, Excel or Parquet file (or pick a dataset), confirm the column to predict, and
+  one click gives a cleaned dataset, raw and cleaned management dashboards, and a trained prediction model.
+- It suggests the column to predict from the data (the domain's use case, or a column that looks like an
+  outcome: churn, default, sales, price …); leave it empty for data and dashboards only.
+- Results show before/after cleaning facts (rows, missing cells, duplicates, quality), links to both
+  dashboards, and the model's live progress, then its key numbers in plain words ("Correct predictions",
+  "Cases caught", "Average error") with links to the Model Registry.
+
+### Changed: automatic dashboards look like designed reports
+- More headline numbers: up to five KPI cards, adding averages people look at (age, income, price …) when
+  the data has few business KPIs; each card has an icon for what it measures.
+- Better charts, about ten per dashboard: donuts for columns with a few values, ranked top-10 bars (with
+  share of total) for the rest, numbers split into round ranges ("Revenue by age group": 20–29, 30–39 …),
+  the average of a number per group, and a scatter of the measure that moves most with the main one.
+- Queries accept `{"column": "Age", "bins": 8}` to group a number into equal, round ranges.
+- Layout: three columns on wide screens, a colour per chart, values printed on bars, centred donuts, a
+  full-width correlation grid and up to four filters.
+- "Rebuild" on a dashboard lays it out again with the current automatic design; the old layout is kept as
+  a version to restore (`POST /api/autobi/dashboards/{id}/rebuild`).
+
+### Fixed: misspelt categories are corrected, not grouped as "Other"
+- New cleaning step `fix_category_typos` (`FixCategoryTypos`), run in the default pipeline before
+  `group_rare_categories`: a rare value that clearly misspells a common category is corrected to it
+  ("Ba" → "Bad", "Goo" → "Good", "medium" → "Medium"). Values with digits (codes) and values about as
+  close to two categories are left alone.
+- "Raw + cleaned" dashboards: a cleaned version made by an older cleaning pipeline is cleaned again, and
+  its Cleaned dashboard moves to the new version (same dashboard, refreshed).
+
 ### Changed: a new notebook editor
 - Notebooks have a File / Edit / View / Insert / Runtime / Help menu bar, a runtime status chip, and a toolbar
   (add code or text, run all, interrupt, restart, clear outputs).

@@ -175,7 +175,7 @@ function Editor({ nb, reload }: { nb: any; reload: () => void }) {
   const [panel, setPanel] = useState<Panel | null>("toc");
   const lastRun = cells.reduce((m, c) => Math.max(m, c.execution_count || 0), 0);
   const toc = cells.flatMap((c) => c.cell_type !== "markdown" ? [] : c.source.split("\n").map((l) => /^(#{1,3})\s+(.+)/.exec(l)).filter(Boolean)
-    .map((m) => ({ id: c.id, level: m![1].length, text: m![2].replace(/[*_`]/g, "") })));
+    .map((m) => ({ id: c.id, level: m![1].length, text: m![2].replace(/[*`]/g, "").replace(/(^|[^A-Za-z0-9])_([^_]+)_(?![A-Za-z0-9])/g, "$1$2") })));
   const goTo = (cid: string) => { const i = cellsRef.current.findIndex((c) => c.id === cid); if (i >= 0) setActive(i); document.getElementById(`cell-${cid}`)?.scrollIntoView({ behavior: "smooth", block: "center" }); };
   const clearOutputs = () => { setCells((cs) => cs.map((c) => (c.cell_type === "code" ? { ...c, outputs: [], execution_count: null, _status: undefined, _seconds: null } : c))); setDirty(true); };
   const runOnly = async (cs: Cell[]) => { stopAll.current = false; for (const c of cs) { if (stopAll.current) break; if (c.cell_type !== "code") continue; if (!(await runCell(c.id))) { setToast({ m: "Stopped at a cell that raised an error", tone: "red" }); break; } } };

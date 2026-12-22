@@ -25,7 +25,9 @@ export default function DeployModel() {
   const [toast, setToast] = useState<string | null>(null);
   const set = (k: string, v: any) => setF((o) => ({ ...o, [k]: v }));
   useEffect(() => { if (!sel && models.data?.length) setSel(models.data.find((m) => m.best) || models.data[0]); }, [models.data, sel]);
-  useEffect(() => { if (sel) set("name", sel.model_name.replace(/_/g, "-").replace(/-xgb$|-lgbm$/, "") + "-v1"); }, [sel?.model_name]);
+  useEffect(() => { if (sel) set("name", sel.model_name.replace(/_/g, "-").replace(/-xgb$|-lgbm$/, "") + "-v" + sel.version); }, [sel?.model_name, sel?.version]);
+  // start at the highest environment the model is cleared for (a dev model opens on Development, not on a failed check)
+  useEffect(() => { if (sel) set("environment", sel.stage === "production" ? "production" : sel.stage === "staging" ? "staging" : "dev"); }, [sel?.model_name, sel?.version]);
   const body = useMemo(() => sel && { model_name: sel.model_name, version: sel.version, environment: f.environment, cpu: f.cpu, memory_gb: f.memory_gb, gpu: f.gpu,
     min_instances: f.min_instances, max_instances: f.max_instances, platform: f.platform }, [sel, f.environment, f.cpu, f.memory_gb, f.gpu, f.min_instances, f.max_instances, f.platform]);
   const checks = useAction((b: any) => api("POST", wsPath(workspace, "/console/deploy/checks"), b));

@@ -6,7 +6,7 @@ Every public class and function in `mlpilot`, generated from the source code's d
 |---|---:|---|
 | [Pipeline core](core.md) | 18 | Shared pipeline core for the DataSpoof data-science modules. |
 | [Ingestion & connectors](ingestion.md) | 19 | Ingestion & connectors (module 1 of the platform). |
-| [Data cleaning](cleaning.md) | 86 | Stateful cleaning steps built on the pipeline core. |
+| [Data cleaning](cleaning.md) | 87 | Stateful cleaning steps built on the pipeline core. |
 | [Profiling, data quality & observability](quality.md) | 27 | Profiling & data quality: module 2 of the platform, built on the shared pipeline core. |
 | [Data splitting](splitting.md) | 5 | Data splitting: train / validation / test splits and cross-validation folds that don't leak. |
 | [Feature engineering](features.md) | 15 | Feature engineering: module 4 of the platform, built on the shared pipeline core. |
@@ -25,7 +25,7 @@ Every public class and function in `mlpilot`, generated from the source code's d
 | [Operations: backups, labeling, supply chain](operations.md) | 14 | Backup, restore and disaster-recovery drills for everything MLPilot keeps on disk. |
 | [Insights & reporting](insights.md) | 6 | Insights & reporting (module 10): plain-English findings and executive reports. |
 | [AutoBI (dashboards & AI business intelligence)](autobi.md) | 71 | MLPilot AutoBI: AI-powered business intelligence and automatic dashboards. |
-| [Hub (platform server)](hub.md) | 105 | MLPilot Hub: the multi-user platform (server + client). |
+| [Hub (platform server)](hub.md) | 106 | MLPilot Hub: the multi-user platform (server + client). |
 | [Secrets & model signing](secrets_security.md) | 11 | Secrets from a secret manager instead of plain environment variables or config files. |
 | [Lineage](lineage.md) | 5 | Data lineage with OpenLineage: which data went into which job, and what it produced. |
 | [Forecasting](forecast.md) | 5 | Time-series forecasting: multi-step horizons, many series at once, backtests, intervals. |

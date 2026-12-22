@@ -149,7 +149,7 @@ def add_intelligence_routes(app, d):
 
     # ── goals ───────────────────────────────────────────────────────────────
     @app.post("/api/workspaces/{ws_name}/goals", status_code=202)
-    def create_goal(ws_name: str, body: GoalIn, user: User = Depends(current_user), session=Depends(db)):
+    def create_goal(ws_name: str, body: GoalIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
         ds = ds_row(session, ws, body.dataset_id)
@@ -198,7 +198,7 @@ def add_intelligence_routes(app, d):
         return {"id": jid, "status": "running"}
 
     @app.post("/api/compute/jobs/{job_id}/approve", status_code=202)
-    def approve_plan(job_id: str, body: ApproveIn, request: Request, user: User = Depends(current_user), session=Depends(db)):
+    def approve_plan(job_id: str, body: ApproveIn, request: Request, user: User = Depends(current_user), session=Depends(db, scope="function")):
         from ...dl.spec import TrainSpec
         j = session.get(ComputeJob, job_id)
         if j is None or j.kind not in ("plan", "allocate"):
@@ -259,7 +259,7 @@ def add_intelligence_routes(app, d):
         return {"id": jid, "plan": p["name"], "model": model_name}
 
     @app.get("/api/workspaces/{ws_name}/console/goals")
-    def goals_view(ws_name: str, selected: str | None = None, user: User = Depends(current_user), session=Depends(db)):
+    def goals_view(ws_name: str, selected: str | None = None, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         jobs = list(session.scalars(select(ComputeJob).where(ComputeJob.workspace_id == ws.id, ComputeJob.kind == "plan")
@@ -357,7 +357,7 @@ def add_intelligence_routes(app, d):
         return out[:limit]
 
     @app.post("/api/workspaces/{ws_name}/allocations", status_code=202)
-    def create_allocation(ws_name: str, body: AllocateIn, user: User = Depends(current_user), session=Depends(db)):
+    def create_allocation(ws_name: str, body: AllocateIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
         ds = ds_row(session, ws, body.dataset_id)
@@ -450,7 +450,7 @@ def add_intelligence_routes(app, d):
         return {"id": jid, "status": "running"}
 
     @app.get("/api/workspaces/{ws_name}/console/allocations")
-    def allocations_view(ws_name: str, selected: str | None = None, user: User = Depends(current_user), session=Depends(db)):
+    def allocations_view(ws_name: str, selected: str | None = None, user: User = Depends(current_user), session=Depends(db, scope="function")):
         from ...mci import ComputeLedger
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
@@ -474,7 +474,7 @@ def add_intelligence_routes(app, d):
 
     # ── estimates ───────────────────────────────────────────────────────────
     @app.post("/api/workspaces/{ws_name}/training-jobs/estimate")
-    def estimate_training(ws_name: str, body: EstimateIn, user: User = Depends(current_user), session=Depends(db)):
+    def estimate_training(ws_name: str, body: EstimateIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         from ...dl.spec import TrainSpec
         from ...mci import estimate_training as est
         ws = workspace(session, ws_name)
@@ -510,7 +510,7 @@ def add_intelligence_routes(app, d):
 
     # ── costs ───────────────────────────────────────────────────────────────
     @app.get("/api/workspaces/{ws_name}/console/costs")
-    def costs(ws_name: str, days: int = 30, user: User = Depends(current_user), session=Depends(db)):
+    def costs(ws_name: str, days: int = 30, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         days = max(1, min(days, 365))
@@ -593,7 +593,7 @@ def add_intelligence_routes(app, d):
         return None, None
 
     @app.put("/api/workspaces/{ws_name}/models/{model_name}/business")
-    def set_business(ws_name: str, model_name: str, body: BusinessIn, user: User = Depends(current_user), session=Depends(db)):
+    def set_business(ws_name: str, model_name: str, body: BusinessIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
         bc = session.scalar(select(BusinessCase).where(BusinessCase.workspace_id == ws.id, BusinessCase.model_name == model_name))
@@ -605,7 +605,7 @@ def add_intelligence_routes(app, d):
         return {"model": model_name, **body.model_dump()}
 
     @app.get("/api/workspaces/{ws_name}/models/{model_name}/value")
-    def model_value(ws_name: str, model_name: str, days: int = 14, user: User = Depends(current_user), session=Depends(db)):
+    def model_value(ws_name: str, model_name: str, days: int = 14, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         bc = session.scalar(select(BusinessCase).where(BusinessCase.workspace_id == ws.id, BusinessCase.model_name == model_name))
@@ -668,7 +668,7 @@ def add_intelligence_routes(app, d):
                 "loss_per_day": round(loss_per_day, 2), "series": series, "retrain_cost_usd": retrain_cost, "retrain_cost_source": cost_src, "action": action, "advice": advice}
 
     @app.post("/api/workspaces/{ws_name}/models/{model_name}/retrain", status_code=202)
-    def retrain_model(ws_name: str, model_name: str, request: Request, user: User = Depends(current_user), session=Depends(db)):
+    def retrain_model(ws_name: str, model_name: str, request: Request, user: User = Depends(current_user), session=Depends(db, scope="function")):
         """Retrain a registered model on the newest version of its training data (its training spec, or AutoML
         with the same algorithm) and register the result as a new version."""
         ws = workspace(session, ws_name)

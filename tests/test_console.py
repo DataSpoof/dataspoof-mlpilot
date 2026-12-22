@@ -168,6 +168,53 @@ def test_deploy_wizard_lifecycle_and_telemetry(hub):
     assert rel["current"]["version"] == 1 and rel["kpis"]["success_rate"] == 100.0
 
 
+def test_the_hub_serves_its_deployments(hub):
+    c, H, _, _ = hub
+    dep = c.post("/api/workspaces/w/console/deployments", json={"model_name": "churn", "version": 1, "name": "churn-live",
+                                                                 "environment": "dev"}, headers=H)
+    assert dep.status_code == 201, dep.text
+    dep = dep.json()
+    # opened in a browser (no token): an explanation, not the Console's "page not found"
+    r = c.get("/v1/predict/churn-live")
+    assert r.status_code == 401 and "prediction endpoint" in r.json()["detail"]
+    info = c.get("/v1/predict/churn-live", headers=H).json()
+    assert info["model"] == "churn" and info["version"] == 1 and info["status"] == "running"
+    assert set(info["input_columns"]) >= {"tenure", "amount"} and info["example"]["records"][0].keys() == set(info["input_columns"])
+    rows = churn(5, 9).drop("customer_id", "churn").to_dicts()
+    r = c.post("/v1/predict/churn-live", json={"records": rows}, headers=H)
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert len(out["predictions"]) == 5 and len(out["probabilities"]) == 5 and out["variant"] == "primary" and out["n"] == 5
+    assert abs(sum(out["probabilities"][0].values()) - 1) < 1e-6
+    # the same Hub token works as X-API-Key (what the old snippets sent); a single record works too
+    r = c.post("/v1/predict/churn-live", json=rows[0], headers={"X-API-Key": H["Authorization"][7:]})
+    assert r.status_code == 200 and len(r.json()["predictions"]) == 1
+    assert c.post("/v1/predict/churn-live", json={"records": rows}, headers={"X-API-Key": "ach_wrong"}).status_code == 401
+    assert c.post("/v1/predict/churn-live", json={"records": []}, headers=H).status_code == 422
+    assert c.post("/v1/predict/churn-live", content=b"not json", headers=H).status_code == 422
+    r = c.post("/v1/predict/churn-live", json={"records": [{"tenure": "abc", "amount": 1.0, "plan": "a", "segment": "new"}]}, headers=H)
+    assert r.status_code == 200 and any("not a number" in w for w in r.json()["warnings"])
+    assert c.post("/v1/predict/no-such-model", json={"records": rows}, headers=H).status_code == 404
+    assert c.get("/v1/elsewhere").status_code == 404                     # unknown API paths aren't the Console page
+    # the calls are the deployment's telemetry
+    d = c.get(f"/api/workspaces/w/console/deployments?selected={dep['id']}", headers=H).json()["selected"]
+    assert d["requests_24h"] == 3 and d["recent_requests"][0]["status"] == 200 and d["recent_requests"][0]["prediction"] in ("0", "1")
+    # paused: 503; resumed: answers again; stopped: 404
+    assert c.post(f"/api/deployments/{dep['id']}/action", json={"action": "pause"}, headers=H).status_code == 200
+    assert c.post("/v1/predict/churn-live", json={"records": rows}, headers=H).status_code == 503
+    assert c.post(f"/api/deployments/{dep['id']}/action", json={"action": "resume"}, headers=H).status_code == 200
+    assert c.post("/v1/predict/churn-live", json={"records": rows}, headers=H).status_code == 200
+    # a canary at 100% takes the traffic
+    can = c.post("/api/workspaces/w/console/deployments", json={"model_name": "churn", "version": 1, "name": "churn-live",
+                                                                 "environment": "dev", "strategy": "canary", "traffic_pct": 100}, headers=H)
+    assert can.status_code == 201, can.text
+    assert c.post("/v1/predict/churn-live", json={"records": rows}, headers=H).json()["variant"] == "canary"
+    for x in (can.json()["id"], dep["id"]):
+        assert c.post(f"/api/deployments/{x}/action", json={"action": "stop"}, headers=H).status_code == 200
+    r = c.post("/v1/predict/churn-live", json={"records": rows}, headers=H)
+    assert r.status_code == 404 and "was stopped on" in r.json()["detail"]
+
+
 def test_ab_test_significance_and_policy(hub):
     c, H, _, _ = hub
     r = c.post("/api/workspaces/w/ab-tests", json={"name": "churn-ab", "model_name": "churn", "control_version": 1, "treatment_version": 1}, headers=H)

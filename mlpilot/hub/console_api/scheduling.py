@@ -242,7 +242,7 @@ def add_schedule_routes(app, d):
 
     # ── API ─────────────────────────────────────────────────────────────────
     @app.post("/api/workspaces/{ws_name}/schedules", status_code=201)
-    def create_schedule(ws_name: str, body: ScheduleIn, user: User = Depends(current_user), session=Depends(db)):
+    def create_schedule(ws_name: str, body: ScheduleIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
         if not body.cron and not body.run_at:
@@ -271,7 +271,7 @@ def add_schedule_routes(app, d):
         return {"id": sc.id, "name": sc.name, "next_run": iso(next_fire(sc))}
 
     @app.patch("/api/schedules/{schedule_id}")
-    def patch_schedule(schedule_id: str, body: SchedulePatch, user: User = Depends(current_user), session=Depends(db)):
+    def patch_schedule(schedule_id: str, body: SchedulePatch, user: User = Depends(current_user), session=Depends(db, scope="function")):
         sc, ws = sched_row(session, user, schedule_id, "data_scientist")
         changed = body.model_dump(exclude_none=True)
         if "cron" in changed:
@@ -282,7 +282,7 @@ def add_schedule_routes(app, d):
         return {"id": sc.id, "next_run": iso(next_fire(sc))}
 
     @app.post("/api/schedules/{schedule_id}/action")
-    def schedule_action(schedule_id: str, body: ScheduleAction, user: User = Depends(current_user), session=Depends(db)):
+    def schedule_action(schedule_id: str, body: ScheduleAction, user: User = Depends(current_user), session=Depends(db, scope="function")):
         sc, ws = sched_row(session, user, schedule_id, "data_scientist")
         a = body.action
         if a == "run_now":
@@ -305,7 +305,7 @@ def add_schedule_routes(app, d):
         return {"id": sc.id, "status": sc.status, "next_run": iso(next_fire(sc))}
 
     @app.post("/api/workspaces/{ws_name}/schedules/tick")
-    def tick(ws_name: str, user: User = Depends(current_user), session=Depends(db)):
+    def tick(ws_name: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "admin")
         ws_id = ws.id
@@ -315,7 +315,7 @@ def add_schedule_routes(app, d):
     # ── Scheduling screen ───────────────────────────────────────────────────
     @app.get("/api/workspaces/{ws_name}/console/scheduling")
     def scheduling_view(ws_name: str, days: int = 7, month: str | None = None, selected: str | None = None,
-                        user: User = Depends(current_user), session=Depends(db)):
+                        user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         days = max(1, min(days, 90))

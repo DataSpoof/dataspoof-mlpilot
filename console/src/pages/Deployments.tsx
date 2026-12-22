@@ -139,7 +139,7 @@ export function DeploymentDetail({ s, variant = "deployments", onToast }: { s: a
             )}
           </div>
         </>
-      ) : tab === "api" ? <Card title="API & Endpoints"><EndpointBox endpoint={s.endpoint} name={s.name} /><p className="mt-3 text-[13px] text-ink-700">Endpoints: GET /health, GET /metadata, POST /predict. Set AC_API_KEY on the server to require the X-API-Key header.</p></Card>
+      ) : tab === "api" ? <Card title="API & Endpoints"><EndpointBox endpoint={s.endpoint} name={s.name} /><p className="mt-3 text-[13px] text-ink-700">On the Hub: GET shows the model and an example request, POST scores records. Authenticate with a Hub token (Authorization: Bearer, or X-API-Key). A standalone model server (mlpilot serve) answers POST /predict with its own AC_API_KEY.</p></Card>
         : tab === "versions" ? <VersionHistory s={s} />
         : tab === "logs" ? <Card title="Request log"><DataTable dense rows={s.recent_requests} rowKey={(r: any) => r.ts} empty="No requests reported." columns={[{ key: "ts", header: "Time", render: (r: any) => dateTime(r.ts) }, { key: "status", header: "Status" }, { key: "latency_ms", header: "Latency (ms)" }, { key: "prediction", header: "Prediction" }, { key: "confidence", header: "Confidence", render: (r: any) => metric(r.confidence, 3) }]} /></Card>
         : tab === "scaling" ? <Card title="Scaling"><DeploymentDetailsKV s={s} /></Card>

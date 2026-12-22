@@ -4,7 +4,7 @@ Generated from the source docstrings. For a task-oriented introduction, read the
 
 **On this page:**
 
-- [`mlpilot.cleaners`](#mlpilotcleaners): `DropColumns`, `DropCollinear`, `ConvertNumericText`, `ParseDates`, `Impute`, `ClipOutliers`, `RemoveOutliers`, `LogTransformSkewed`, `Scale`, `GroupRareCategories`, `EncodeCategorical`, `DropDuplicates`, `default_cleaning_pipeline`
+- [`mlpilot.cleaners`](#mlpilotcleaners): `DropColumns`, `DropCollinear`, `ConvertNumericText`, `ParseDates`, `Impute`, `ClipOutliers`, `RemoveOutliers`, `LogTransformSkewed`, `Scale`, `FixCategoryTypos`, `GroupRareCategories`, `EncodeCategorical`, `DropDuplicates`, `default_cleaning_pipeline`
 - [`mlpilot.cleaning`](#mlpilotcleaning): `print_section_header`, `print_header`, `load_data`, `preprocess_text`, `detect_column_types_and_process_text`, `check_data_types`, `replace_symbols_and_convert_to_float`, `replace_symbols`, `fix_incorrect_data_types`, `fix_spelling_errors_in_columns`, `fix_spelling_errors_in_categorical`, `correct_categorical_values`, `manual_correction`, `handle_negative_values` …
 - [`mlpilot.steps`](#mlpilotsteps): `standardize_column_names`, `drop_empty_rows_and_columns`, `drop_high_missing_columns`, `remove_duplicate_columns`, `drop_id_like_columns`, `replace_disguised_missing`, `add_missing_indicators`, `impute_missing`, `normalize_whitespace`, `normalize_unicode`, `fix_mojibake`, `standardize_casing`, `standardize_categories`, `parse_dates` …
 
@@ -161,6 +161,24 @@ Learn scaling parameters (standard, min-max or robust) on training data and appl
 Scale(*, method='standard', columns=None, skip_binary=True, fit_only=None)
 ```
 
+### class `FixCategoryTypos`
+
+```python
+class FixCategoryTypos(Step):
+```
+
+Correct rare misspellings of a column's common categories: "Ba" → "Bad", "Goo" → "Good", "medium" → "Medium".
+
+A value is rare when it is under `min_frequency` of the column; it is corrected only to a category at least
+five times as common that it clearly misspells (see `_typo_target`). Everything else is left as it is, so
+run it before `group_rare_categories`.
+
+**Constructor**
+
+```python
+FixCategoryTypos(*, min_frequency=0.01, min_ratio=0.8, max_unique=100, columns=None, fit_only=None)
+```
+
 ### class `GroupRareCategories`
 
 ```python
@@ -213,7 +231,7 @@ The recommended cleaning pipeline: no prompts, fit once, replay anywhere.
 
 Steps: fix missing-value placeholders → normalise text → repair numbers/dates stored as
 text → drop duplicate rows (training only) → drop useless columns → impute (+ "was
-missing" flags for columns ≥5% missing) → group rare categories → cap extreme outliers
+missing" flags for columns ≥5% missing) → fix misspelled categories → group rare categories → cap extreme outliers
 (3×IQR) → drop near-duplicate numeric columns.
 
 Override a step by name: `clip_outliers=False` removes it,

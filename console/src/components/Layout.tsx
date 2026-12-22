@@ -15,6 +15,7 @@ type Item = { label: string; to?: string; icon: ComponentType<{ className?: stri
 
 const NAV: Item[] = [
   { label: "Home", to: "/", icon: Home },
+  { label: "Quick Start", to: "/start", icon: Rocket },
   { label: "Projects", to: "/projects", icon: FolderOpen },
   { label: "Datasets", to: "/datasets", icon: Table2 },
   { label: "Workspace", icon: FlaskConical, children: [

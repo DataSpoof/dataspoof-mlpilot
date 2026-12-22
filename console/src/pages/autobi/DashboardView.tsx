@@ -1,17 +1,17 @@
 import { useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, BarChart3, Bell, Calendar, Check, ChevronRight, Clock, Copy, Database, Download, Gauge, LayoutDashboard, Lock, Pencil, RefreshCw, Sparkles, Star, Target, Trash2, User } from "lucide-react";
+import { ArrowDown, ArrowUp, BarChart3, Bell, Calendar, Check, ChevronRight, Clock, Copy, Database, Download, Gauge, LayoutDashboard, Lock, Pencil, RefreshCw, Sparkles, Star, Target, Trash2, User, Wand2 } from "lucide-react";
 import { Button, Card, cx, ErrorBox, Loading } from "../../components/ui";
 import { Modal, Toast } from "../../components/controls";
-import { AskBox, BiChart, FilterBar, InsightList, KpiCards, TypePicker } from "../../components/bi";
+import { ACCENTS, AskBox, BiChart, FilterBar, InsightList, KpiCards, TypePicker } from "../../components/bi";
 import { api, useHub } from "../../lib/api";
 import { useWorkspace } from "../../lib/workspace";
 import { ago } from "../../lib/format";
 import { biPath, type DashCard, download, type Field, type Filters, fmtValue, parseAmount, type View } from "../../lib/bi";
 import { type DataStage, DataStagePanel, StagePill } from "./stage";
 
-type Full = DashCard & { spec: any; view: View & { error?: string }; fields: Field[]; kpis: { id: string; label: string }[]; currency?: string | null;
+type Full = DashCard & { spec: any; view: View & { error?: string }; fields: Field[]; kpis: { id: string; label: string }[]; currency?: string | null; suggestions?: string[];
   data_stage?: DataStage | null };
 
 /** A section title inside the dashboard: an accent bar, the title, an optional note and actions. */
@@ -57,6 +57,19 @@ export default function BiDashboardView() {
 
   if (full.error) return <ErrorBox error={full.error} />;
   if (!d || !v) return <Loading text="Loading the dashboard" />;
+  if (v.error) return (
+    // the saved layout no longer fits the data (a column renamed or removed): say so and offer the way out
+    <div className="mx-auto max-w-2xl py-10">
+      <h1 className="mb-3 text-[22px] font-bold tracking-[-0.02em]">{d.name}</h1>
+      <ErrorBox error={`This dashboard can't be drawn from the current data: ${v.error}`} />
+      <p className="mt-3 text-[13.5px] text-ink-700">The data changed since the dashboard was saved. Rebuild picks its KPIs and charts afresh; the current layout is kept as a version you can restore.</p>
+      <div className="mt-4 flex gap-2">
+        {d.can_edit && <Button icon={Wand2} variant="primary" loading={busy === "rebuild"} onClick={() => act("rebuild", () => api("POST", `/api/autobi/dashboards/${id}/rebuild`), "Rebuilt: the previous layout is saved as a version")}>Rebuild</Button>}
+        <Link to="/autobi/dashboards"><Button>Back to dashboards</Button></Link>
+      </div>
+      <Toast message={toast?.text || null} tone={toast?.tone} onClose={() => setToast(null)} />
+    </div>
+  );
   const spec = d.spec;
   const tiles = spec.tiles as any[];
   const moveTile = (i: number, by: number) => { const t = [...tiles]; const [x] = t.splice(i, 1); t.splice(i + by, 0, x); saveSpec({ ...spec, tiles: t }, `moved ${x.title}`); };
@@ -121,6 +134,8 @@ export default function BiDashboardView() {
             <Button icon={Bell} onClick={() => setAlertsOpen(true)} disabled={!d.can_edit}>Alerts{spec.alerts?.length ? ` (${spec.alerts.length})` : ""}</Button>
             <Button icon={Download} loading={busy === "export"} onClick={exportPdf}>Export PDF</Button>
             <Button icon={Copy} onClick={() => act("dup", async () => { const c = await api<DashCard>("POST", `/api/autobi/dashboards/${id}/duplicate`, {}); nav(`/autobi/dashboards/${c.id}`); }, "Copied")}>Duplicate</Button>
+            {d.can_edit && <Button icon={Wand2} loading={busy === "rebuild"} title="Pick the KPIs and charts afresh from the data, with the latest automatic design"
+              onClick={() => { if (window.confirm("Rebuild this dashboard automatically? Its KPIs and charts are picked afresh from the data; the current layout is kept as a version you can restore.")) act("rebuild", () => api("POST", `/api/autobi/dashboards/${id}/rebuild`), "Rebuilt: the previous layout is saved as a version"); }}>Rebuild</Button>}
             {d.can_edit && <Button variant={edit ? "primary" : "secondary"} icon={edit ? Check : Pencil} onClick={() => setEdit((e) => !e)}>{edit ? "Done" : "Edit"}</Button>}
           </div>
         </div>
@@ -129,12 +144,13 @@ export default function BiDashboardView() {
       <Section icon={Gauge} title="Key metrics" note={v.period.compare_label ? `${v.period.label}, compared with ${v.period.compare_label}` : v.period.label} />
       <FilterBar fields={d.fields} filters={v.filters} onChange={setFilters}
         right={filters && d.can_edit ? <Button onClick={saveFilters} loading={busy === "spec"}>Save filters as default</Button> : <span className="text-[12.5px] text-ink-500">{v.period.label}</span>} />
+      {v.notices?.map((n) => <div key={n} role="status" className="mb-3 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-[13px] text-sky-800">{n}</div>)}
       {v.alerts.length > 0 && <div role="alert" className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800"><Bell className="mr-1.5 inline h-4 w-4" />{v.alerts.map((a: any) => a.message).join(" · ")}</div>}
       <KpiCards cards={v.kpis} compare={v.period.compare_label} loading={filtered.isFetching} />
       <Section icon={BarChart3} title="Charts" note={`${v.tiles.length} chart${v.tiles.length === 1 ? "" : "s"}${edit ? " · editing: rename, resize, reorder or remove" : ""}`} />
-      <div className={cx("grid gap-4 transition-opacity xl:grid-cols-2", (filtered.isFetching || busy === "spec") && "opacity-70")}>
+      <div className={cx("grid gap-4 transition-opacity md:grid-cols-2 xl:grid-cols-3", (filtered.isFetching || busy === "spec") && "opacity-70")}>
         {v.tiles.map((t, i) => (
-          <Card key={t.id || i} className={t.w === 2 ? "xl:col-span-2" : ""} title={t.title}
+          <Card key={t.id || i} className={cx("relative overflow-hidden", t.w === 2 && "md:col-span-2")} title={<span className="inline-flex items-center gap-2"><span aria-hidden className="h-3.5 w-1 rounded-full" style={{ background: ACCENTS[i % ACCENTS.length] }} />{t.title}</span>}
             action={<div className="flex items-center gap-1">
               {edit && t.types.length > 1 && <TypePicker types={t.types} value={t.type} onChange={(x) => retype(i, x)} />}
               {edit && <>
@@ -145,16 +161,16 @@ export default function BiDashboardView() {
                 <IconBtn label="Move down" disabled={i === v.tiles.length - 1} onClick={() => moveTile(i, 1)}><ArrowDown className="h-3.5 w-3.5" /></IconBtn>
                 <IconBtn label="Remove" danger onClick={() => { if (window.confirm(`Remove "${t.title}"?`)) removeTile(i); }}><Trash2 className="h-3.5 w-3.5" /></IconBtn></>}
             </div>}>
-            <BiChart chart={t} data={t.data} currency={d.currency} height={t.w === 2 ? 260 : 220} />
+            <BiChart chart={t} data={t.data} currency={d.currency} height={t.w === 2 ? 260 : 230} accent={ACCENTS[i % ACCENTS.length]} />
           </Card>
         ))}
-        {!v.tiles.length && <Card className="xl:col-span-2"><p className="text-[13px] text-ink-500">No charts yet: ask a question below and add the answer.</p></Card>}
+        {!v.tiles.length && <Card className="md:col-span-2"><p className="text-[13px] text-ink-500">No charts yet: ask a question below and add the answer.</p></Card>}
       </div>
       <Section icon={Sparkles} title="Explore further" note="Ask a question in plain words, or start from an insight" />
       <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <Card title={<span className="inline-flex items-center gap-2"><Sparkles className="h-4 w-4 text-violet-500" />Ask MLPilot AI</span>}
           action={d.can_edit ? <span className="text-[12px] text-ink-500">“Add to Dashboard” adds the chart here</span> : undefined}>
-          <AskBox datasetId={d.dataset?.id || ""} filters={v.filters} currency={d.currency} inputRef={askRef}
+          <AskBox datasetId={d.dataset?.id || ""} filters={v.filters} currency={d.currency} suggestions={d.suggestions} inputRef={askRef}
             fixedDashboard={d.can_edit ? { id, name: d.name } : undefined} onAnswer={() => undefined} />
         </Card>
         <Card title="Insights"><InsightList insights={filtered.data?.insights || []} max={5}

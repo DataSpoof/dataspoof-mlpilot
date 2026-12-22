@@ -183,3 +183,21 @@ def test_notebook_import_and_kernels_off(live, monkeypatch):
     assert r.status_code == 403 and "AC_HUB_NOTEBOOKS=1" in r.json()["detail"]
     assert c.get(f"/api/notebooks/{nb['id']}").json()["kernels_enabled"] is False
     assert c.delete(f"/api/notebooks/{nb['id']}").status_code == 204
+
+
+def test_kernel_env_never_carries_hub_or_cloud_secrets():
+    """Notebook and console kernels run user code: they get the user's own short-lived token, never the Hub's
+    database URL, signing key, cloud credentials or API keys (found in an end-to-end test: OPENAI_API_KEY leaked)."""
+    from mlpilot.hub.kernels import kernel_env
+    base = {"PATH": "p", "SYSTEMROOT": "C:/Windows", "TEMP": "t", "HOME": "h", "PYTHONPATH": "x", "KEYBOARD": "k",
+            "OPENAI_API_KEY": "s", "AC_HUB_DATABASE_URL": "postgresql://u:pw@db/hub", "AC_HUB_SECRET_KEY": "s",
+            "AC_HUB_ADMIN_TOKEN": "s", "AWS_SECRET_ACCESS_KEY": "s", "AWS_ACCESS_KEY_ID": "s", "GITHUB_TOKEN": "s",
+            "DB_PASSWORD": "s", "AZURE_STORAGE_CONNECTION_STRING": "s", "GOOGLE_APPLICATION_CREDENTIALS": "/k.json",
+            "AC_HUB_KERNEL_ENV_ALLOW": "HF_TOKEN", "HF_TOKEN": "allowed"}
+    out = kernel_env(base, {"AC_HUB_TOKEN": "users-own", "AC_HUB_URL": "http://hub", "AC_HUB_WORKSPACE": "ws"})
+    assert out["AC_HUB_TOKEN"] == "users-own" and out["AC_HUB_WORKSPACE"] == "ws"
+    assert {"PATH", "SYSTEMROOT", "TEMP", "HOME", "PYTHONPATH", "KEYBOARD"} <= set(out)
+    assert out["HF_TOKEN"] == "allowed"                       # an operator can let a named variable through
+    assert not {"OPENAI_API_KEY", "AC_HUB_DATABASE_URL", "AC_HUB_SECRET_KEY", "AC_HUB_ADMIN_TOKEN", "AWS_SECRET_ACCESS_KEY",
+                "AWS_ACCESS_KEY_ID", "GITHUB_TOKEN", "DB_PASSWORD", "AZURE_STORAGE_CONNECTION_STRING",
+                "GOOGLE_APPLICATION_CREDENTIALS"} & set(out)

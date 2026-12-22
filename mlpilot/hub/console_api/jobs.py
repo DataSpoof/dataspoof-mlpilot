@@ -215,7 +215,7 @@ def add_job_routes(app, d):
     d.BatchJobIn = BatchJobIn
 
     @app.post("/api/workspaces/{ws_name}/batch-jobs", status_code=202)
-    def submit_batch_job(ws_name: str, body: BatchJobIn, user: User = Depends(current_user), session=Depends(db)):
+    def submit_batch_job(ws_name: str, body: BatchJobIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
         job = create_batch_job(session, ws, user, body)
@@ -235,7 +235,7 @@ def add_job_routes(app, d):
         return {"id": job.id, "status": job.status, "schedule_id": sched_id}
 
     @app.post("/api/compute/jobs/{job_id}/action")
-    def job_action(job_id: str, body: JobAction, user: User = Depends(current_user), session=Depends(db)):
+    def job_action(job_id: str, body: JobAction, user: User = Depends(current_user), session=Depends(db, scope="function")):
         j, ws = job_row(session, user, job_id, "data_scientist")
         a = body.action
         if a == "pause" and j.status == "running":
@@ -270,13 +270,13 @@ def add_job_routes(app, d):
         return {"id": j.id, "status": j.status}
 
     @app.get("/api/compute/jobs/{job_id}")
-    def get_job(job_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def get_job(job_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         j, _ = job_row(session, user, job_id, "viewer")
         return job_json(session, j, detail=True)
 
     @app.get("/api/workspaces/{ws_name}/console/batch-jobs")
     def batch_overview(ws_name: str, days: int = 7, tab: str = "all", selected: str | None = None, q: str | None = None,
-                       user: User = Depends(current_user), session=Depends(db)):
+                       user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         days = max(1, min(days, 90))

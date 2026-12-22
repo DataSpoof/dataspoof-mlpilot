@@ -42,7 +42,7 @@ def add_tabular_routes(app, d):
     db, current_user, workspace, authorize = d.db, d.current_user, d.workspace, d.authorize
 
     @app.get("/api/workspaces/{ws_name}/console/tabular")
-    def tabular_view(ws_name: str, days: int = 7, user: User = Depends(current_user), session=Depends(db)):
+    def tabular_view(ws_name: str, days: int = 7, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         days = max(1, min(days, 90))

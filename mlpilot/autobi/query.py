@@ -114,7 +114,29 @@ def _measure_name(m: dict, model: SemanticModel) -> str:
 
 def _dimension_name(d: dict, model: SemanticModel) -> str:
     c = model.column(d["column"])
+    if d.get("bins"):
+        return f"{c.label} group"
     return c.label if not d.get("grain") else f"{c.label} ({d['grain']})"
+
+
+def nice_bins(lo: float, hi: float, bins: int, integer: bool) -> tuple[float, float]:
+    """``(start, step)`` for about ``bins`` equal ranges covering ``lo``–``hi`` on round numbers (10, 20, 25, 50 …)."""
+    import math
+    span = max(hi - lo, 1e-9)
+    raw = span / max(bins, 1)
+    mag = 10 ** math.floor(math.log10(raw))
+    step = next(m * mag for m in (1, 2, 2.5, 5, 10) if m * mag >= raw)
+    if integer:
+        step = max(1.0, round(step))
+    return math.floor(lo / step) * step, step
+
+
+def bin_label(start: float, step: float, integer: bool) -> str:
+    """"25–34" for whole numbers, "2.5–5" otherwise."""
+    def f(v):
+        return f"{int(round(v)):,}" if float(v).is_integer() else f"{v:,.2f}".rstrip("0").rstrip(".")
+    end = start + step - 1 if integer and step >= 2 else start + step
+    return f(start) if integer and step == 1 else f"{f(start)}–{f(end)}"
 
 
 def validate(spec: dict, model: SemanticModel) -> dict:
@@ -175,6 +197,15 @@ def validate(spec: dict, model: SemanticModel) -> dict:
         if c.role == "text":
             raise QueryError(f"{col!r} is free text and can't be grouped by")
         grain = d.get("grain")
+        if d.get("bins") is not None:
+            bins = d["bins"]
+            if isinstance(bins, bool) or not isinstance(bins, int) or not 2 <= bins <= 20:
+                raise QueryError("bins must be a whole number from 2 to 20")
+            numeric = c.dtype and any(t in c.dtype for t in ("Int", "Float", "Decimal", "UInt"))
+            if not numeric or c.role in ("identifier", "time"):
+                raise QueryError(f"{col!r} isn't a number: it can't be split into ranges")
+            out_d.append({"column": col, "bins": bins})
+            continue
         if grain is not None:
             if grain not in GRAINS and grain != "auto":
                 raise QueryError(f"Time grain {grain!r} is not allowed; use one of {tuple(GRAINS) + ('auto',)}")
@@ -501,11 +532,19 @@ def run(df, model: SemanticModel, spec: dict, *, prepared: bool = False, validat
         if _span and lo is not None:              # the window's edges count even where a day has no rows
             lo, hi = max(lo, _span[0]), min(hi, _span[1])
         partial = partial_periods(lo, hi, tdim["grain"])
-    keys = []
+    keys, binned = [], {}
     for d in spec["dimensions"]:
         name = _dimension_name(d, model)
         if d.get("grain"):
             keys.append(_date_col(lf, d["column"]).dt.truncate(GRAINS[d["grain"]]).alias(name))
+        elif d.get("bins"):
+            col = pl.col(d["column"]).cast(pl.Float64)
+            lohi = lf.select(col.min().alias("lo"), col.max().alias("hi")).collect()
+            lo, hi = lohi["lo"][0], lohi["hi"][0]
+            integer = "Int" in (model.column(d["column"]).dtype or "")
+            start, step = nice_bins(lo if lo is not None else 0.0, hi if hi is not None else 1.0, d["bins"], integer)
+            binned[name] = (step, integer)
+            keys.append(((col - start) / step).floor().mul(step).add(start).alias(name))
         else:
             keys.append(pl.col(d["column"]).alias(name))
     aggs = list(parts.values())
@@ -532,7 +571,8 @@ def run(df, model: SemanticModel, spec: dict, *, prepared: bool = False, validat
     out = out.with_columns([pl.col(n).fill_null("(missing)") for n in dim_names if out.schema[n] == pl.String])
     out = out.select(dim_names + meas_names)
     # sort: dates ascending; otherwise the first measure, largest first
-    time_first = bool(spec["dimensions"]) and model.column(spec["dimensions"][0]["column"]).role == "time"
+    time_first = bool(spec["dimensions"]) and (model.column(spec["dimensions"][0]["column"]).role == "time"
+                                               or bool(spec["dimensions"][0].get("bins")))
     if spec.get("sort"):
         out = out.sort(spec["sort"]["by"], descending=spec["sort"]["desc"], nulls_last=True)
     elif time_first:
@@ -552,6 +592,9 @@ def run(df, model: SemanticModel, spec: dict, *, prepared: bool = False, validat
             out = head
     elif truncated:
         out = out.head(spec["limit"])
+    for name, (step, integer) in binned.items():        # range starts -> "25–34", kept in range order
+        out = out.with_columns(pl.col(name).map_elements(lambda v, s=step, i=integer: "(missing)" if v is None else bin_label(v, s, i),
+                                                         return_dtype=pl.String).fill_null("(missing)").alias(name))
     for x in spec.get("derive", []):
         for n in meas_names[:1] if x != "share" else meas_names:
             if x == "share":
@@ -602,7 +645,9 @@ def to_sql(spec: dict, model: SemanticModel, table: str = "data") -> str:
     sel, groups = [], []
     for i, d in enumerate(spec["dimensions"], 1):
         name = _dimension_name(d, model)
-        expr = f"DATE_TRUNC('{d['grain']}', {_q(d['column'])})" if d.get("grain") else _q(d["column"])
+        expr = (f"DATE_TRUNC('{d['grain']}', {_q(d['column'])})" if d.get("grain") else
+                f"WIDTH_BUCKET({_q(d['column'])}, MIN({_q(d['column'])}) OVER (), MAX({_q(d['column'])}) OVER (), {d['bins']})"
+                if d.get("bins") else _q(d["column"]))
         sel.append(f"{expr} AS {_q(name)}")
         groups.append(str(i))
     for m in spec["measures"]:

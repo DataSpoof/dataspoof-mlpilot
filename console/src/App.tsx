@@ -8,6 +8,7 @@ import { Shell, Logo } from "./components/Layout";
 import { Button, Loading } from "./components/ui";
 import Compute from "./pages/Compute";
 import Goals from "./pages/Goals";
+import QuickStart from "./pages/QuickStart";
 import ZeroGPU from "./pages/ZeroGPU";
 import DataLake from "./pages/DataLake";
 import Incidents from "./pages/Incidents";
@@ -109,6 +110,7 @@ export default function App() {
           <Route path="/explore" element={<Explorer />} />
           <Route path="/experiments" element={<Experiments />} />
           <Route path="/goals" element={<Goals />} />
+          <Route path="/start" element={<QuickStart />} />
           <Route path="/compute/zerogpu" element={<ZeroGPU />} />
           <Route path="/automl" element={<AutoML />} />
           <Route path="/models" element={<Models />} />

@@ -153,7 +153,7 @@ def add_studio_routes(app, d):
 
     # ── notebooks ───────────────────────────────────────────────────────────
     @app.get("/api/workspaces/{ws_name}/notebooks")
-    def list_notebooks(ws_name: str, user: User = Depends(current_user), session=Depends(db)):
+    def list_notebooks(ws_name: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         rows = session.scalars(select(Notebook).where(Notebook.workspace_id == ws.id).order_by(Notebook.updated_at.desc()))
@@ -161,7 +161,7 @@ def add_studio_routes(app, d):
         return [{**nb_json(session, nb), "kernel": live[nb.id].to_dict() if nb.id in live else None} for nb in rows]
 
     @app.post("/api/workspaces/{ws_name}/notebooks", status_code=201)
-    def create_notebook(ws_name: str, body: NotebookIn, user: User = Depends(current_user), session=Depends(db)):
+    def create_notebook(ws_name: str, body: NotebookIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
         if session.scalar(select(Notebook).where(Notebook.workspace_id == ws.id, Notebook.name == body.name)):
@@ -181,7 +181,7 @@ def add_studio_routes(app, d):
         return nb_json(session, nb, content=True)
 
     @app.get("/api/notebooks/{nb_id}")
-    def get_notebook(nb_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def get_notebook(nb_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         nb, ws = nb_row(session, user, nb_id, "viewer")
         k = pool.find(user.id, ws.name, nb.id)
         runs = [r for r in session.scalars(select(Run).where(Run.workspace_id == ws.id).order_by(Run.started_at.desc()).limit(500))
@@ -191,7 +191,7 @@ def add_studio_routes(app, d):
                           "started_at": iso(r.started_at)} for r in runs]}
 
     @app.put("/api/notebooks/{nb_id}")
-    def save_notebook(nb_id: str, body: NotebookSave, user: User = Depends(current_user), session=Depends(db)):
+    def save_notebook(nb_id: str, body: NotebookSave, user: User = Depends(current_user), session=Depends(db, scope="function")):
         nb, ws = nb_row(session, user, nb_id, "data_scientist")
         if body.name and body.name != nb.name:
             if session.scalar(select(Notebook).where(Notebook.workspace_id == ws.id, Notebook.name == body.name)):
@@ -204,7 +204,7 @@ def add_studio_routes(app, d):
         return {"id": nb.id, "updated_at": iso(nb.updated_at)}
 
     @app.delete("/api/notebooks/{nb_id}", status_code=204)
-    def delete_notebook(nb_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def delete_notebook(nb_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         nb, ws = nb_row(session, user, nb_id, "data_scientist")
         for k in pool.list():
             if k.key == nb.id:
@@ -214,7 +214,7 @@ def add_studio_routes(app, d):
         return Response(status_code=204)
 
     @app.get("/api/notebooks/{nb_id}/ipynb")
-    def export_notebook(nb_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def export_notebook(nb_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         nb, _ = nb_row(session, user, nb_id, "viewer")
         import json
         safe = re.sub(r"[^A-Za-z0-9_.\-]+", "_", nb.name)
@@ -246,7 +246,7 @@ def add_studio_routes(app, d):
         return k
 
     @app.post("/api/workspaces/{ws_name}/kernels", status_code=201)
-    def start_kernel(ws_name: str, body: KernelIn, request: Request, user: User = Depends(current_user), session=Depends(db)):
+    def start_kernel(ws_name: str, body: KernelIn, request: Request, user: User = Depends(current_user), session=Depends(db, scope="function")):
         require_enabled()
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
@@ -303,7 +303,7 @@ def add_studio_routes(app, d):
         return own_kernel(user, sid).complete(body.code, body.cursor)
 
     @app.post("/api/kernels/{sid}/{action}")
-    def kernel_action(sid: str, action: str, user: User = Depends(current_user), session=Depends(db)):
+    def kernel_action(sid: str, action: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         k = own_kernel(user, sid)
         if action == "interrupt":
             k.interrupt()
@@ -318,7 +318,7 @@ def add_studio_routes(app, d):
 
     # ── datasets for notebooks and SQL ──────────────────────────────────────
     @app.get("/api/datasets/{dataset_id}/download")
-    def download_dataset(dataset_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def download_dataset(dataset_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ds = session.get(Dataset, dataset_id)
         if ds is None:
             raise AuthError(404, "Dataset not found")
@@ -335,7 +335,7 @@ def add_studio_routes(app, d):
                         headers={"Content-Disposition": f'attachment; filename="{ds.name}-v{ds.version}.parquet"'})
 
     @app.get("/api/workspaces/{ws_name}/sql/tables")
-    def sql_tables(ws_name: str, user: User = Depends(current_user), session=Depends(db)):
+    def sql_tables(ws_name: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         return [{"name": n, "dataset_id": ds.id, "version": ds.version, "rows": ds.rows, "external": bool(ds.external),
@@ -343,7 +343,7 @@ def add_studio_routes(app, d):
                 for n, ds in sorted(latest_by_name(session, ws.id).items())]
 
     @app.post("/api/workspaces/{ws_name}/sql")
-    def run_sql(ws_name: str, body: SqlIn, user: User = Depends(current_user), session=Depends(db)):
+    def run_sql(ws_name: str, body: SqlIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         import duckdb
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
@@ -389,7 +389,7 @@ def add_studio_routes(app, d):
         return ds, df
 
     @app.get("/api/datasets/{dataset_id}/eda")
-    def eda(dataset_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def eda(dataset_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ds, df = ds_frame(session, user, dataset_id)
         cols = []
         for c in df.columns[:300]:
@@ -425,7 +425,7 @@ def add_studio_routes(app, d):
 
     @app.get("/api/datasets/{dataset_id}/eda/scatter")
     def eda_scatter(dataset_id: str, x: str, y: str, color: str | None = None, n: int = 2000, user: User = Depends(current_user),
-                    session=Depends(db)):
+                    session=Depends(db, scope="function")):
         _, df = ds_frame(session, user, dataset_id)
         for c in (x, y, color):
             if c and c not in df.columns:
@@ -439,7 +439,7 @@ def add_studio_routes(app, d):
 
     @app.get("/api/datasets/{dataset_id}/eda/groupby")
     def eda_groupby(dataset_id: str, by: str, value: str | None = None, agg: str = "count", user: User = Depends(current_user),
-                    session=Depends(db)):
+                    session=Depends(db, scope="function")):
         _, df = ds_frame(session, user, dataset_id)
         if by not in df.columns or (value and value not in df.columns):
             raise AuthError(422, "Unknown column")

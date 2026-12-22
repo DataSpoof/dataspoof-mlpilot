@@ -78,7 +78,7 @@ def add_abtest_routes(app, d):
         return t, ws
 
     @app.post("/api/workspaces/{ws_name}/ab-tests", status_code=201)
-    def create_ab_test(ws_name: str, body: AbTestIn, user: User = Depends(current_user), session=Depends(db)):
+    def create_ab_test(ws_name: str, body: AbTestIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "approver")
         for v in (body.control_version, body.treatment_version):
@@ -97,7 +97,7 @@ def add_abtest_routes(app, d):
         return {"id": t.id}
 
     @app.post("/api/ab-tests/{test_id}/observations", status_code=202)
-    def add_observations(test_id: str, body: ObservationsIn, user: User = Depends(current_user), session=Depends(db)):
+    def add_observations(test_id: str, body: ObservationsIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         t, _ = test_row(session, user, test_id, "data_scientist")
         n = 0
         for o in body.observations:
@@ -110,7 +110,7 @@ def add_abtest_routes(app, d):
         return {"accepted": n}
 
     @app.post("/api/ab-tests/{test_id}/action")
-    def ab_action(test_id: str, body: AbAction, user: User = Depends(current_user), session=Depends(db)):
+    def ab_action(test_id: str, body: AbAction, user: User = Depends(current_user), session=Depends(db, scope="function")):
         t, ws = test_row(session, user, test_id, "approver")
         a = body.action
         if a == "pause" and t.status == "running":
@@ -149,7 +149,7 @@ def add_abtest_routes(app, d):
         return {"id": t.id, "status": t.status, "winner": t.winner}
 
     @app.get("/api/workspaces/{ws_name}/console/ab-tests")
-    def ab_overview(ws_name: str, selected: str | None = None, user: User = Depends(current_user), session=Depends(db)):
+    def ab_overview(ws_name: str, selected: str | None = None, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "viewer")
         now = utcnow()

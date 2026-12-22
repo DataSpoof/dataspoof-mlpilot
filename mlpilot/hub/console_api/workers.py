@@ -177,7 +177,7 @@ def add_worker_routes(app, d):
         return os.environ.get("AC_HUB_INTERNAL_URL") or str(request.base_url).rstrip("/")
 
     @app.post("/api/workspaces/{ws_name}/training-jobs", status_code=202)
-    def submit_training(ws_name: str, body: TrainingJobIn, request: Request, user: User = Depends(current_user), session=Depends(db)):
+    def submit_training(ws_name: str, body: TrainingJobIn, request: Request, user: User = Depends(current_user), session=Depends(db, scope="function")):
         from ...dl.spec import TrainSpec
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
@@ -252,7 +252,7 @@ def add_worker_routes(app, d):
     d.base_of = lambda request: base_of(request)
 
     @app.post("/api/compute/jobs/{job_id}/retrain", status_code=202)
-    def retrain(job_id: str, request: Request, user: User = Depends(current_user), session=Depends(db)):
+    def retrain(job_id: str, request: Request, user: User = Depends(current_user), session=Depends(db, scope="function")):
         """Run a training job again with the same spec, data and cluster (a new run in the same experiment)."""
         from ...dl.spec import TrainSpec
         j, ws = job_row(session, user, job_id)
@@ -309,14 +309,14 @@ def add_worker_routes(app, d):
     d.recover_lost = recover_lost
 
     @app.post("/api/workspaces/{ws_name}/compute/recover")
-    def recover(ws_name: str, user: User = Depends(current_user), session=Depends(db)):
+    def recover(ws_name: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
         return {"recovered": recover_lost(session, ws.id)}
 
     # ── the worker protocol ─────────────────────────────────────────────────
     @app.post("/api/compute/clusters/{cluster_id}/claim")
-    def claim(cluster_id: str, body: ClaimIn, user: User = Depends(current_user), session=Depends(db)):
+    def claim(cluster_id: str, body: ClaimIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         cl = session.get(ComputeCluster, cluster_id)
         if cl is None:
             raise AuthError(404, "Cluster not found")
@@ -343,7 +343,7 @@ def add_worker_routes(app, d):
         return claimed(j, ws)
 
     @app.post("/api/compute/jobs/{job_id}/progress")
-    def progress(job_id: str, body: ProgressIn, user: User = Depends(current_user), session=Depends(db)):
+    def progress(job_id: str, body: ProgressIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         j, _ = job_row(session, user, job_id)
         if j.status in ("completed", "failed"):
             raise AuthError(409, f"The job has already {j.status}")
@@ -370,7 +370,7 @@ def add_worker_routes(app, d):
         return {"status": j.status}
 
     @app.post("/api/compute/jobs/{job_id}/finish")
-    def finish(job_id: str, body: FinishIn, user: User = Depends(current_user), session=Depends(db)):
+    def finish(job_id: str, body: FinishIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         j, ws = job_row(session, user, job_id)
         if j.status == "cancelled":
             return {"status": "cancelled"}
@@ -398,7 +398,7 @@ def add_worker_routes(app, d):
         return {"status": j.status, "cost_usd": j.cost_usd}
 
     @app.post("/api/compute/clusters/{cluster_id}/heartbeat")
-    def heartbeat(cluster_id: str, body: HeartbeatIn, user: User = Depends(current_user), session=Depends(db)):
+    def heartbeat(cluster_id: str, body: HeartbeatIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         cl = session.get(ComputeCluster, cluster_id)
         if cl is None:
             raise AuthError(404, "Cluster not found")
@@ -412,7 +412,7 @@ def add_worker_routes(app, d):
             ComputeJob.cluster_id == cl.id, ComputeJob.status == "queued").count()}
 
     @app.get("/api/compute/jobs/{job_id}/claimed")
-    def claimed_job(job_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def claimed_job(job_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         """A running job's full description, for the process that executes it (e.g. a Kubernetes pod)."""
         j, ws = job_row(session, user, job_id)
         if j.status not in ("running", "paused"):
@@ -420,7 +420,7 @@ def add_worker_routes(app, d):
         return claimed(j, ws)
 
     @app.get("/api/compute/jobs/{job_id}/logs")
-    def job_logs(job_id: str, user: User = Depends(current_user), session=Depends(db)):
+    def job_logs(job_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         j, _ = job_row(session, user, job_id, "viewer")
         return {"lines": (j.config or {}).get("logs", []), "status": j.status, "progress": j.progress,
                 "metrics": (j.config or {}).get("last_metrics")}
