@@ -54,7 +54,7 @@ import polars as pl
 
 from ..core.numbers import CURRENCY, GAP_MARKERS
 from ..quality.checks import jsonable
-from .scoring import expected_columns, model_inputs, resolve_model
+from .scoring import expected_columns, ignored_columns, model_inputs, resolve_model
 
 log = logging.getLogger("mlpilot.deploy")
 
@@ -253,7 +253,8 @@ class Metrics:
 
 def _metadata(model, name: str | None, version) -> dict:
     from ..automl import AutoCluster
-    meta: dict[str, Any] = {"name": name, "version": version, "input_columns": expected_columns(model)}
+    meta: dict[str, Any] = {"name": name, "version": version, "input_columns": expected_columns(model),
+                            "ignored_columns": ignored_columns(model)}
     if isinstance(model, AutoCluster):
         meta.update(task="clustering", n_clusters=model.best_.get("k"))
     else:

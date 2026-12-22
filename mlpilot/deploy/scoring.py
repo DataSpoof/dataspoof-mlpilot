@@ -19,14 +19,38 @@ def resolve_model(model):
     return model
 
 
+# Steps that only rewrite values in place (or drop rows while fitting): a column a ``drop_columns`` step drops
+# after these alone never fed anything, so the model doesn't use it.
+_IN_PLACE_STEPS = {"replace_disguised_missing", "normalize_whitespace", "normalize_unicode", "fix_mojibake",
+                   "convert_numeric_text", "parse_dates", "drop_duplicates"}
+
+
+def ignored_columns(model) -> dict:
+    """Training columns the model's preprocessing drops before using them ({column: reason}), such as
+    IDs and mostly-empty columns. Callers needn't send them; when they do, they're ignored."""
+    prep = getattr(model, "preprocess_", None)
+    schema = getattr(prep, "input_schema_", None) or {}
+    out: dict = {}
+    for step in getattr(prep, "steps", None) or []:
+        name = getattr(step, "label", None) or getattr(step, "name", None)     # function steps: their function's name
+        if name == "drop_columns":
+            state = getattr(step, "state_", None) or {}
+            reasons = state.get("reasons") or {}
+            out.update({c: reasons.get(c, "dropped") for c in state.get("drop") or [] if c in schema})
+        elif name not in _IN_PLACE_STEPS:
+            break                                  # later steps derive columns: a later drop may follow a use
+    return out
+
+
 def expected_columns(model) -> list:
-    """Raw input columns the model was trained on (before its own preprocessing)."""
+    """Raw input columns the model uses (before its own preprocessing): the training columns minus the
+    target, leaky columns and columns its preprocessing drops unused (IDs, mostly-empty columns)."""
     prep = getattr(model, "preprocess_", None)
     schema = getattr(prep, "input_schema_", None) if prep is not None else None
     cols = list(schema) if schema else list(getattr(model, "feature_kinds_", {}) or {})
     target = getattr(model, "target", None)
-    leaky = set(getattr(model, "dropped_leaky_", []) or [])
-    return [c for c in cols if c != target and c not in leaky]
+    skip = set(getattr(model, "dropped_leaky_", []) or []) | set(ignored_columns(model))
+    return [c for c in cols if c != target and c not in skip]
 
 
 def model_inputs(model, df: pl.DataFrame) -> pl.DataFrame:
@@ -35,7 +59,13 @@ def model_inputs(model, df: pl.DataFrame) -> pl.DataFrame:
     expected = set(expected_columns(model))
     if not expected:
         return df
-    df = df.select([c for c in df.columns if c in expected])
+    ignored = ignored_columns(model)
+    df = df.select([c for c in df.columns if c in expected or c in ignored])
+    absent = [c for c in ignored if c not in df.columns]
+    if absent:                     # the preprocessing drops them anyway; present, they keep its schema check quiet
+        from ..core.pipeline import _parse_dtype
+        schema0 = getattr(getattr(model, "preprocess_", None), "input_schema_", None) or {}
+        df = df.with_columns([pl.lit(None, dtype=_parse_dtype(schema0.get(c)) or pl.String).alias(c) for c in absent])
     # JSON / CSV can't tell 22 from 22.0: give numeric columns their training dtype back. Amounts sent as text
     # ("1,20,000", "₹5,00,000", "Rs. 75,000/-", "NA") are read the way the Hub reads them at upload, so a model
     # trained on cleaned numbers can score the raw rows people actually have.

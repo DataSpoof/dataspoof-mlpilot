@@ -13,9 +13,9 @@
 
 from .export import build_docker, export_model, load_pickle, load_skops, onnx_inputs
 from .quantize import QuantizationReport, quantizable_weights, quantize_model, quantize_onnx
-from .scoring import batch_score, expected_columns, resolve_model, score
+from .scoring import batch_score, expected_columns, ignored_columns, resolve_model, score
 from .server import app_from_registry, make_app, make_asgi_app, serve
 
-__all__ = ["score", "batch_score", "expected_columns", "resolve_model", "make_app", "serve", "export_model",
+__all__ = ["score", "batch_score", "expected_columns", "ignored_columns", "resolve_model", "make_app", "serve", "export_model",
            "load_pickle", "load_skops", "onnx_inputs", "build_docker", "make_asgi_app", "app_from_registry",
            "quantize_model", "quantize_onnx", "quantizable_weights", "QuantizationReport"]

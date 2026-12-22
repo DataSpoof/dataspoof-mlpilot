@@ -199,7 +199,7 @@ def add_serving_routes(app, d):
         loaded = cache.get(model_version(session, x))
         return {"endpoint": f"/v1/predict/{name}", "workspace": ws.name, "deployment": name,
                 "status": "paused" if x.status == "paused" else "running", "environment": x.environment,
-                **{k: loaded.meta.get(k) for k in ("task", "target", "classes", "algorithm", "input_columns")},
+                **{k: loaded.meta.get(k) for k in ("task", "target", "classes", "algorithm", "input_columns", "ignored_columns")},
                 "model": x.model_name, "version": x.version,
                 "canary": {"version": roles["canary"].version, "traffic_pct": roles["canary"].traffic_pct} if "canary" in roles and "active" in roles else None,
                 "example": _example(loaded.model),

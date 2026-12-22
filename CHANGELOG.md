@@ -6,6 +6,12 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
 ## [Unreleased]
 
 ### Fixed: found by an end-to-end test, from upload to a live deployment
+- **Scoring asked for ID columns the model never used.** Cleaning drops ID-like and mostly-empty columns
+  before training, but `expected_columns` still listed them, so endpoints, example requests and record checks
+  asked callers for an `Application_ID` and warned when it was missing. They now list only the columns the
+  model uses; the dropped ones are reported as `ignored_columns` (with the reason) in `/metadata` and on the
+  Hub's endpoint, are accepted and ignored when sent, and are no longer watched for drift. New:
+  `mlpilot.deploy.ignored_columns(model)`.
 - **A deployment's endpoint answered "page not found".** The Hub recorded `/v1/predict/<name>` for every
   deployment but nothing served it, so opening it showed the Console's 404 page. The Hub now serves its live
   deployments there: `POST` scores `{"records": [...]}` with the deployed model (fetched, checked against its

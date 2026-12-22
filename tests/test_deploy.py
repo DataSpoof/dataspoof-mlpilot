@@ -63,6 +63,27 @@ def test_score_and_batch_score(tmp_path, data, model):
         ac.batch_score(model, tmp_path / "in.csv", tmp_path / "out.xlsx")
 
 
+def test_an_id_column_is_not_asked_for_when_scoring(data):
+    import warnings
+    from mlpilot.deploy import expected_columns, ignored_columns, score
+    train, test = data
+    ids = train.with_columns(pl.format("LN{}", pl.col("id")).alias("application_id")).drop("id")
+    m = ac.AutoML("y", **FAST).fit(ids)
+    assert "application_id" in ignored_columns(m) and "ID-like" in ignored_columns(m)["application_id"]
+    assert "application_id" not in expected_columns(m) and set(expected_columns(m)) == set("abcd") | {"city"}
+    rows = test.drop("id", "y")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")                   # no "missing columns" warning without the ID
+        without = score(m, rows)
+    with_id = score(m, rows.with_columns(pl.lit("LN1").alias("application_id")))
+    assert without["prediction"].to_list() == with_id["prediction"].to_list()
+    app = ac.make_app(m, name="loans")
+    status, meta, _ = call(app, "GET", "/metadata")
+    assert status == 200 and "application_id" not in meta["input_columns"] and "application_id" in meta["ignored_columns"]
+    status, out, _ = call(app, "POST", "/predict", {"records": rows.head(3).to_dicts()})
+    assert status == 200 and len(out["predictions"]) == 3 and "warnings" not in out
+
+
 def test_rest_api(tmp_path, data, model):
     _, test = data
     app = ac.make_app(model, api_key="s3cret", name="m", version=3, max_rows=5,
