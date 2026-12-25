@@ -204,7 +204,7 @@ function IngestModal({ open, onClose, onDone }: { open: boolean; onClose: () => 
     const fd = new FormData();
     fd.append("file", file!);
     if (f.name) fd.append("name", f.name);
-    const res = await fetch(wsPath(workspace, "/datasets"), { method: "POST", headers: { Authorization: `Bearer ${auth.token}` }, body: fd });
+    const res = await fetch(wsPath(workspace, "/datasets"), { method: "POST", headers: auth.headers(), body: fd });
     const data = await res.json();
     if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Upload failed");
     await api("PATCH", `/api/datasets/${data.id}/meta`, { zone: f.zone, environment: f.environment });

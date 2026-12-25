@@ -1,16 +1,27 @@
-// API client for the MLPilot Hub. The API token lives in sessionStorage (shared with the classic UI),
-// never in a URL; every request sends it as a Bearer token.
+// API client for the MLPilot Hub. Signing in exchanges the token for an HttpOnly session cookie, so no script on
+// the page can read a credential; writes also send the CSRF token from the readable mlpilot_csrf cookie.
 import { useQuery, useMutation, useQueryClient, type UseQueryOptions } from "@tanstack/react-query";
 import { useWorkspace } from "./workspace";
 
-const TOKEN_KEY = "ach_token";
+function csrf(): string {
+  const m = document.cookie.match(/(?:^|; )mlpilot_csrf=([^;]+)/);
+  return m ? decodeURIComponent(m[1]) : "";
+}
 
 export const auth = {
-  get token(): string {
-    try { return sessionStorage.getItem(TOKEN_KEY) || ""; } catch { return ""; }
+  /** True while this browser has a Hub session (the session cookie itself is HttpOnly). */
+  get signedIn(): boolean { return !!csrf(); },
+  /** Headers for a raw fetch() to the Hub (uploads, downloads); the cookie goes along on its own. */
+  headers(): Record<string, string> { const c = csrf(); return c ? { "X-CSRF-Token": c } : {}; },
+  async signIn(token: string) {
+    const res = await fetch("/api/session", { method: "POST", headers: { "Content-Type": "application/json" },
+                                              body: JSON.stringify({ token }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new ApiError(res.status, typeof data?.detail === "string" ? data.detail : "That token was not accepted");
+    try { sessionStorage.removeItem("ach_token"); } catch { /* left over from older versions */ }
+    return data;
   },
-  set(token: string) { try { sessionStorage.setItem(TOKEN_KEY, token); } catch { /* private mode */ } },
-  clear() { try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* ignore */ } },
+  clear() { fetch("/api/session", { method: "DELETE", headers: this.headers() }).catch(() => undefined); },
 };
 
 export class ApiError extends Error {
@@ -18,7 +29,7 @@ export class ApiError extends Error {
 }
 
 export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = { Authorization: `Bearer ${auth.token}` };
+  const headers: Record<string, string> = auth.headers();
   if (body !== undefined) headers["Content-Type"] = "application/json";
   let res: Response;
   try {
@@ -28,7 +39,6 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
     throw new ApiError(0, "Couldn't reach the Hub: it may be restarting or stopped. Check it's running, then try again.");
   }
   if (res.status === 401) {
-    auth.clear();
     window.dispatchEvent(new Event("mlp:signed-out"));
   }
   const text = await res.text();
@@ -39,6 +49,7 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
     // FastAPI validation errors: [{loc: ["body", "name"], msg: "..."}] -> "name: ..."
     const fields = Array.isArray(d) ? d.map((e: any) => `${(e.loc || []).filter((x: any) => x !== "body").join(".")}: ${e.msg}`).join("; ") : "";
     const msg = typeof d === "string" ? d : fields || (d?.message ? `${d.message}${d.failures ? ": " + d.failures.join("; ") : ""}` : res.statusText);
+    if (res.status === 403 && /second factor/i.test(msg)) window.dispatchEvent(new CustomEvent("mlp:mfa-needed", { detail: msg }));
     throw new ApiError(res.status, msg);
   }
   return data as T;

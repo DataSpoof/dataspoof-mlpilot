@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { ArrowDown, ArrowUp, BookOpen, Check, ChevronsRight, CheckCheck, Code2, Cpu, Database, Eraser, FileUp, FlaskConical, Keyboard, ListTree, Loader2, Play, Plus, Power,
   RotateCcw, Save, Square, Trash2, Type, X } from "lucide-react";
-import { api, useAction, useHub, wsPath } from "../lib/api";
+import { api, auth, useAction, useHub, wsPath } from "../lib/api";
 import { useWorkspace } from "../lib/workspace";
 import { ago, dateTime, num } from "../lib/format";
 import { useKernel, type Execution, type KernelState, type Output } from "../lib/kernel";
@@ -181,7 +181,7 @@ function Editor({ nb, reload }: { nb: any; reload: () => void }) {
   const runOnly = async (cs: Cell[]) => { stopAll.current = false; for (const c of cs) { if (stopAll.current) break; if (c.cell_type !== "code") continue; if (!(await runCell(c.id))) { setToast({ m: "Stopped at a cell that raised an error", tone: "red" }); break; } } };
   const downloadIpynb = async () => {
     await save(true);
-    const r = await fetch(`/api/notebooks/${nb.id}/ipynb`, { headers: { Authorization: `Bearer ${sessionStorage.getItem("ach_token")}` } });
+    const r = await fetch(`/api/notebooks/${nb.id}/ipynb`, { headers: auth.headers() });
     const url = URL.createObjectURL(await r.blob()); const a = document.createElement("a"); a.href = url; a.download = `${name || "notebook"}.ipynb`; a.click(); URL.revokeObjectURL(url);
   };
   const toggleType = (c: Cell) => edit(c.id, c.cell_type === "code" ? { cell_type: "markdown", outputs: undefined, execution_count: undefined } : { cell_type: "code", outputs: [], execution_count: null });

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -121,6 +122,13 @@ def main(argv=None):
     hs.add_argument("--host", default="127.0.0.1")
     hs.add_argument("--port", type=int, default=8080)
     hs.add_argument("--workers", type=int, default=1)
+    hs.add_argument("--ssl-certfile", help="TLS certificate (PEM): serve HTTPS directly")
+    hs.add_argument("--ssl-keyfile", help="TLS private key (PEM)")
+    hs.add_argument("--forwarded-allow-ips", default=os.environ.get("AC_HUB_FORWARDED_ALLOW_IPS", "127.0.0.1"),
+                    help="addresses of the TLS proxy in front of the Hub, whose X-Forwarded-Proto is believed")
+    hs.add_argument("--allow-http", action="store_true",
+                    help="allow plain HTTP on a non-local address (only on a network you control)")
+    hsub.add_parser("new-key", help="print a new AC_HUB_ENCRYPTION_KEY (encryption at rest)")
     ha = hsub.add_parser("create-admin", help="create a platform admin and print an API token (once)")
     ha.add_argument("--name", default="admin")
     ha.add_argument("--email")
@@ -177,6 +185,12 @@ def main(argv=None):
             rep.save(args.out)
         return 0 if rep.passed else 1
     if args.cmd == "hub":
+        if args.hub_cmd == "new-key":
+            from ..hub.storage import new_key
+            print(new_key())
+            print("Set it as AC_HUB_ENCRYPTION_KEY (ideally a vault:// reference). Keep it safe: without it the "
+                  "encrypted artifacts can't be read.", file=sys.stderr)
+            return 0
         if args.hub_cmd == "create-admin":
             from ..hub.app import bootstrap_admin
             print(bootstrap_admin(name=args.name, email=args.email))
@@ -210,8 +224,22 @@ def main(argv=None):
             print(out["token"])
             return 0
         import uvicorn
+        from ..hub.protection import is_local
+        tls = bool(args.ssl_certfile and args.ssl_keyfile)
+        if bool(args.ssl_certfile) != bool(args.ssl_keyfile):
+            print("error: give both --ssl-certfile and --ssl-keyfile", file=sys.stderr)
+            return 2
+        proxied = args.forwarded_allow_ips not in ("127.0.0.1", "")
+        if not tls and not is_local(args.host) and not args.allow_http and not proxied:
+            print(f"error: refusing to serve plain HTTP on {args.host}: tokens and data would travel in clear text. "
+                  "Use --ssl-certfile/--ssl-keyfile, put a TLS proxy in front (--forwarded-allow-ips <proxy>), "
+                  "or pass --allow-http on a network you control.", file=sys.stderr)
+            return 2
+        if args.allow_http:
+            os.environ.setdefault("AC_HUB_REQUIRE_HTTPS", "0")
         uvicorn.run("mlpilot.hub.app:app", host=args.host, port=args.port, workers=args.workers,
-                    proxy_headers=True)
+                    proxy_headers=True, forwarded_allow_ips=args.forwarded_allow_ips,
+                    ssl_certfile=args.ssl_certfile, ssl_keyfile=args.ssl_keyfile)
         return 0
     path = _model_path(args)
     if args.cmd == "serve":

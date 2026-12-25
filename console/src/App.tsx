@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { SecondFactorPrompt } from "./components/security";
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import Landing from "./pages/Landing";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -48,8 +49,8 @@ function Login({ onDone }: { onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const submit = async () => {
     setBusy(true); setErr("");
-    auth.set(token.trim());
-    try { await api("GET", "/api/me"); onDone(); } catch (e: any) { auth.clear(); setErr(e.message || "Sign-in failed"); }
+    try { await auth.signIn(token.trim()); setToken(""); await api("GET", "/api/me"); onDone(); }
+    catch (e: any) { setErr(e.message || "Sign-in failed"); }
     setBusy(false);
   };
   return (
@@ -78,7 +79,7 @@ function Login({ onDone }: { onDone: () => void }) {
 
 export default function App() {
   const qc = useQueryClient();
-  const [signedIn, setSignedIn] = useState(!!auth.token);
+  const [signedIn, setSignedIn] = useState(auth.signedIn);
   useEffect(() => {
     const h = () => { setSignedIn(false); qc.clear(); };
     window.addEventListener("mlp:signed-out", h);
@@ -97,6 +98,7 @@ export default function App() {
   if (me.error || !me.data) return <Login onDone={() => { setSignedIn(true); me.refetch(); }} />;
   return (
     <WorkspaceProvider me={me.data}>
+      <SecondFactorPrompt />
       <Shell>
         <Routes>
           <Route path="/" element={<Home />} />

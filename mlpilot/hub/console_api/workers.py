@@ -125,7 +125,9 @@ def add_worker_routes(app, d):
         in_hub = cl is None or cl.backend == "local"
         token = None
         if in_hub:
-            token = create_token(session, user, f"job:{job.name}"[:100], days=1)
+            job_ws = session.get(Workspace, job.workspace_id) if job.workspace_id else None
+            token = create_token(session, user, f"job:{job.name}"[:100], days=1,
+                                 workspace=job_ws.name if job_ws else None)       # reaches only the job's workspace
             job.status, job.started_at = "running", utcnow()
             job.config = _lease({**(job.config or {}), "worker": "hub", "attempts": int((job.config or {}).get("attempts", 0)) + 1})
         session.commit()

@@ -116,6 +116,8 @@ nav:
       - Model security: guide/model-security.md
       - Environments & CI/CD: guide/environments-cicd.md
       - Secrets & policy: guide/secrets-policy.md
+      - Hub security & hardening: guide/hub-security.md
+      - Penetration test plan: guide/pentest-plan.md
       - Observability: guide/observability.md
       - Lineage & catalogs: guide/lineage.md
       - Deploy on AWS: guide/aws.md

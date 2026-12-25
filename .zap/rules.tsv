@@ -1,0 +1,5 @@
+id	action	name
+10038	WARN	Content Security Policy header not set (the JSON API sets it only on HTML pages)
+10049	IGNORE	Non-storable content (API responses are deliberately not cached)
+10027	WARN	Information disclosure: suspicious comments in the built Console JavaScript
+10109	IGNORE	Modern web application (informational)

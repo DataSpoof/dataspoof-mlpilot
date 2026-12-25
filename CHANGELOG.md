@@ -5,7 +5,70 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
 
 ## [Unreleased]
 
+### Security: the Hub, hardened end to end ([guide](docs/guide/hub-security.md))
+- **Model files can't run code when loaded.**
+  - `load_model` and `load_pickle` unpickle through an allowlist of model classes, so a file that would call
+    `os.system`, `eval` or a file reader fails with `UnsafePickleError` before anything runs.
+  - For a model with your own classes, use `trusted=True`, `AC_PICKLE_ALLOW=<package>`, or
+    `AC_TRUST_PICKLES=1` (the old behaviour).
+- **HTTPS, rate limits and lockout.**
+  - The Hub refuses plain HTTP from other machines and sends HSTS over HTTPS.
+  - `mlpilot hub serve` takes `--ssl-certfile`/`--ssl-keyfile`. It won't listen on a network address in
+    clear text without `--allow-http`.
+  - API and prediction calls are rate-limited per caller. Repeated failed sign-ins lock the address out;
+    the lockout is audited and raises an alert.
+- **Scoped, shorter-lived tokens.**
+  - Tokens can be limited to `read`, `write` or `predict`, and to one workspace.
+  - Tokens default to 30 days (365 at most); the bootstrap token lasts 7 days.
+  - Notebook kernels and jobs get tokens that reach only their own workspace.
+- **Deployment keys** (`mlp_...`) call one prediction endpoint and nothing else, with optional allowed IP
+  ranges, a daily record quota, expiry and revocation.
+- **Browser sign-in moved to an HttpOnly cookie.**
+  - The Console, the classic UI and the endpoint page no longer keep the token in the page.
+  - Writes need a CSRF token, and sessions time out after idling and absolutely.
+- **Second factor and four-eyes approval.** With `AC_HUB_REQUIRE_MFA=1`, approvals, production promotions and
+  deployments, and admin actions need a second factor: SSO `amr`, a built-in authenticator code, or
+  `X-MFA-Code`.
+- **Encryption at rest.** Set `AC_HUB_ENCRYPTION_KEY` (`mlpilot hub new-key`) to write artifacts and datasets
+  with AES-256-GCM. Keys can be rotated.
+- **Personal data (DPDP).**
+  - Datasets are scanned for Aadhaar, PAN, phone, email and card numbers.
+  - Previews mask these columns by role.
+  - Purpose, lawful basis and retention are recorded, and a privacy report lists what's missing or overdue.
+  - One call makes a masked copy.
+- **Notebooks.**
+  - `AC_HUB_KERNEL_ISOLATION=required` refuses weak sandboxes; `AC_HUB_KERNEL_NETWORK=0` cuts the network.
+  - Memory, CPU, process and file-size limits apply, plus a per-cell time limit.
+  - Output never shows tokens or other secrets.
+- **Prediction endpoints.**
+  - Body-size, time and concurrency limits apply, and `NaN`/`Infinity` are refused.
+  - Probabilities are rounded by default; a deployment can return labels only.
+  - Inputs outside the training range, or categories the model never saw, are flagged.
+- **Audit and alerts.**
+  - `AC_HUB_AUDIT_SINK` copies every committed audit entry to a file opened for appending only, to syslog or
+    to HTTPS.
+  - `AC_HUB_ALERT_WEBHOOK` reports security events.
+  - Errors never echo internals, and logs are redacted.
+- **Posture.** `GET /api/security/posture` shows admins which production controls are off, and the Hub logs
+  them at start-up.
+- **Supply chain and testing.** A `security` workflow runs:
+  - gitleaks;
+  - npm audit with an SBOM;
+  - pip-audit on a hash-pinned lock;
+  - CodeQL;
+  - parser fuzzing;
+  - an OWASP ZAP baseline.
+
+  Also new: Dependabot, a pre-commit secret scan, and a [penetration test plan](docs/guide/pentest-plan.md).
+- **Fixed, found by the new fuzz tests.** A malformed `metrics` field or `manifest.json` in a model upload,
+  and `Infinity` in a prediction body, gave a 500. They now give a 422 that says what's wrong.
+
 ### Fixed: found by an end-to-end test, from upload to a live deployment
+- **Opening an endpoint in a browser only showed an error.** A browser now gets a page that signs in with
+  the Console's session (an HttpOnly cookie, so the page never holds the token), then shows the model, the columns to send, an example
+  request built from a typical training record, a Send button with the predictions and probabilities, and
+  code to call it from PowerShell, cURL, Python and Node.js. The page itself holds nothing about the model;
+  callers that aren't browsers still get the 401 explanation.
 - **Scoring asked for ID columns the model never used.** Cleaning drops ID-like and mostly-empty columns
   before training, but `expected_columns` still listed them, so endpoints, example requests and record checks
   asked callers for an `Application_ID` and warned when it was missing. They now list only the columns the

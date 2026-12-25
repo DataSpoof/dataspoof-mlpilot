@@ -14,11 +14,19 @@ from .models import available_models
 from .tasks import TaskInfo, detect_task
 
 
-def load_model(path, *, public_key=None):
+def load_model(path, *, public_key=None, trusted: bool | None = None):
     """Load any saved AutoML / AutoCluster model directory (the checksum is verified first).
 
     With ``public_key`` (or the ``AC_MODEL_PUBLIC_KEY`` environment variable) the model's
-    Ed25519 signature is verified before anything is unpickled (see ``security.sign_model``)."""
+    Ed25519 signature is verified before anything is unpickled (see ``security.sign_model``).
+    The model file is unpickled with an allowlist, so it can't run code (``mlpilot.safe_pickle``);
+    ``trusted=True`` (or ``AC_TRUST_PICKLES=1``) skips that for models you built yourself."""
+    from ._persist import trust
+    with trust(trusted):
+        return _load_model(path, public_key)
+
+
+def _load_model(path, public_key):
     import json
     from pathlib import Path
 

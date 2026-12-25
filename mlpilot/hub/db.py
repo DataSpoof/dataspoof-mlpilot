@@ -71,6 +71,9 @@ class User(Base):
     is_service: Mapped[bool] = mapped_column(Boolean, default=False)          # service account
     org_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)   # tenant (None: any)
     created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    totp_secret: Mapped[str | None] = mapped_column(String(200), nullable=True)   # encrypted when a key is set
+    totp_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    totp_last_step: Mapped[int | None] = mapped_column(Integer, nullable=True)     # stops a code being replayed
 
 
 class Membership(Base):
@@ -94,7 +97,49 @@ class ApiToken(Base):
     expires_at: Mapped[_dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_used_at: Mapped[_dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    # what the token may do: None = everything its owner can; else a subset of "read", "write", "predict"
+    scopes: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    workspace: Mapped[str | None] = mapped_column(String(100), nullable=True)   # confined to this workspace
+    mfa: Mapped[bool | None] = mapped_column(Boolean, nullable=True)            # created from a second-factor session
     user: Mapped[User] = relationship()
+
+
+class WebSession(Base):
+    """A browser sign-in: the Console holds only an HttpOnly cookie, never the token itself."""
+    __tablename__ = "web_sessions"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    secret_hash: Mapped[str] = mapped_column(String(64), unique=True)         # sha256 of the cookie value
+    csrf_hash: Mapped[str] = mapped_column(String(64))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_seen_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    scopes: Mapped[list | None] = mapped_column(JSON, nullable=True)          # copied from the token used to sign in
+    workspace: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    mfa_until: Mapped[_dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    user: Mapped[User] = relationship()
+
+
+class DeploymentKey(Base):
+    """A key that can only call one deployment's prediction endpoint (``POST /v1/predict/<deployment>``)."""
+    __tablename__ = "deployment_keys"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    deployment: Mapped[str] = mapped_column(String(100), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    prefix: Mapped[str] = mapped_column(String(12))
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True)            # sha256; the key itself is never stored
+    created_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[_dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    allowed_ips: Mapped[list | None] = mapped_column(JSON, nullable=True)       # CIDRs; None = anywhere
+    daily_quota: Mapped[int | None] = mapped_column(Integer, nullable=True)     # records per UTC day
+    used_day: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    used_today: Mapped[int] = mapped_column(Integer, default=0)
+    last_used_at: Mapped[_dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Run(Base):
@@ -222,6 +267,10 @@ class Dataset(Base):
     size_bytes: Mapped[int] = mapped_column(Integer, default=0)
     zone: Mapped[str | None] = mapped_column(String(10), nullable=True)       # bronze | silver | gold (data lake)
     format: Mapped[str | None] = mapped_column(String(20), nullable=True)     # parquet | delta | iceberg | csv | json ...
+    personal_data: Mapped[dict | None] = mapped_column(JSON, nullable=True)   # {column: {kinds, share, by}} (privacy.py)
+    purpose: Mapped[str | None] = mapped_column(String(300), nullable=True)   # why it was collected (DPDP Act s.5)
+    lawful_basis: Mapped[str | None] = mapped_column(String(50), nullable=True)   # consent | legitimate_use | contract ...
+    retention_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     external: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)   # registered in place (lake)
     status: Mapped[str | None] = mapped_column(String(20), nullable=True, default="active")
     environment: Mapped[str | None] = mapped_column(String(20), nullable=True)   # production | staging | dev
@@ -687,13 +736,15 @@ def make_engine(url: str):
 
 _ADDED_COLUMNS = {   # columns added after 2.2: created in place on existing databases
     "workspaces": {"org_id": "VARCHAR(32)", "sample": "BOOLEAN"},
-    "users": {"org_id": "VARCHAR(32)"},
+    "users": {"org_id": "VARCHAR(32)", "totp_secret": "VARCHAR(200)", "totp_enabled": "BOOLEAN", "totp_last_step": "INTEGER"},
     "model_versions": {"artifact_bytes": "INTEGER", "risk": "VARCHAR(10)", "details": "JSON"},
     "datasets": {"zone": "VARCHAR(10)", "format": "VARCHAR(20)", "external": "BOOLEAN", "status": "VARCHAR(20)",
-                 "environment": "VARCHAR(20)"},
+                 "environment": "VARCHAR(20)", "personal_data": "JSON", "purpose": "VARCHAR(300)",
+                 "lawful_basis": "VARCHAR(50)", "retention_days": "INTEGER"},
     "deployments": {"name": "VARCHAR(100)", "config": "JSON"},
     "compute_clusters": {"config": "JSON"},
     "compute_jobs": {"schedule_id": "VARCHAR(32)"},
+    "api_tokens": {"scopes": "JSON", "workspace": "VARCHAR(100)", "mfa": "BOOLEAN"},
 }
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import datetime as _dt
 import hashlib
 import hmac
@@ -11,9 +12,18 @@ import secrets
 
 from sqlalchemy import select
 
-from .db import ROLES, ApiToken, AuditEntry, Membership, User, Workspace, utcnow
+from .db import ROLES, ApiToken, AuditEntry, DeploymentKey, Membership, User, Workspace, utcnow
 
 TOKEN_PREFIX = "ach_"
+KEY_PREFIX = "mlp_"                       # deployment keys: one prediction endpoint, nothing else
+SCOPES = ("read", "write", "predict")
+DEFAULT_TOKEN_DAYS = 30
+MAX_TOKEN_DAYS = 365
+
+# Per request, the limits of the token that authenticated it ({"scopes": [...], "workspace": ...}). The request
+# middleware sets a fresh dict; sign-in fills it in (the dict is shared, so it reaches the endpoint even though
+# FastAPI runs dependencies in a worker thread with a copy of the context).
+TOKEN_LIMITS: contextvars.ContextVar = contextvars.ContextVar("hub_token_limits", default=None)
 
 
 class AuthError(Exception):
@@ -28,13 +38,78 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def create_token(session, user: User, name: str, days: int | None = 90) -> str:
-    """Create an API token; returns the token (shown once — only its hash is stored)."""
+def create_token(session, user: User, name: str, days: int | None = DEFAULT_TOKEN_DAYS, *, scopes=None,
+                 workspace: str | None = None, mfa: bool | None = None) -> str:
+    """Create an API token; returns the token (shown once — only its hash is stored).
+
+    ``scopes``: None (everything the owner can do) or a subset of ``read`` (GET only), ``write`` and ``predict``
+    (prediction endpoints only). ``workspace``: confine the token to one workspace. A token always expires:
+    ``days`` is capped at ``MAX_TOKEN_DAYS``."""
+    if scopes is not None:
+        scopes = sorted(set(scopes))
+        bad = [s for s in scopes if s not in SCOPES]
+        if bad or not scopes:
+            raise AuthError(422, f"scopes must be a non-empty subset of {list(SCOPES)}")
+    days = min(int(days or MAX_TOKEN_DAYS), MAX_TOKEN_DAYS)
     token = TOKEN_PREFIX + secrets.token_urlsafe(32)
-    expires = utcnow() + _dt.timedelta(days=days) if days else None
     session.add(ApiToken(user_id=user.id, name=name, prefix=token[:12], token_hash=hash_token(token),
-                         expires_at=expires))
+                         expires_at=utcnow() + _dt.timedelta(days=days), scopes=scopes, workspace=workspace, mfa=mfa))
     return token
+
+
+def token_limits() -> dict:
+    """The current request's token limits ({} when unrestricted or outside a request)."""
+    limits = TOKEN_LIMITS.get()
+    return limits if limits is not None else {}        # the request's own dict, even while it's still empty
+
+
+def create_deployment_key(session, workspace: Workspace, deployment: str, name: str, *, days: int = 90,
+                          allowed_ips=None, daily_quota: int | None = None, created_by: str | None = None):
+    """A key that can only call ``POST /v1/predict/<deployment>`` in ``workspace``; returns (row, key)."""
+    import ipaddress
+    nets = []
+    for cidr in allowed_ips or []:
+        try:
+            nets.append(str(ipaddress.ip_network(str(cidr).strip(), strict=False)))
+        except ValueError:
+            raise AuthError(422, f"allowed_ips: {cidr!r} is not an IP address or CIDR range") from None
+    key = KEY_PREFIX + secrets.token_urlsafe(32)
+    row = DeploymentKey(workspace_id=workspace.id, deployment=deployment, name=name, prefix=key[:12],
+                        key_hash=hash_token(key), created_by=created_by, allowed_ips=nets or None,
+                        daily_quota=daily_quota, expires_at=utcnow() + _dt.timedelta(days=min(days, MAX_TOKEN_DAYS)))
+    session.add(row)
+    session.flush()
+    return row, key
+
+
+def deployment_key(session, key: str, *, deployment: str, client_ip: str | None, records: int = 0) -> DeploymentKey:
+    """Check a deployment key for one call to ``deployment`` from ``client_ip`` scoring ``records`` records."""
+    import ipaddress
+    row = session.scalar(select(DeploymentKey).where(DeploymentKey.key_hash == hash_token(key)))
+    if row is None or row.revoked:
+        raise AuthError(401, "Invalid or revoked deployment key")
+    expires = row.expires_at
+    if expires is not None and expires.tzinfo is None:
+        expires = expires.replace(tzinfo=_dt.timezone.utc)
+    if expires is not None and expires < utcnow():
+        raise AuthError(401, "Deployment key expired")
+    if row.deployment != deployment:
+        raise AuthError(403, "This key belongs to another deployment")
+    if row.allowed_ips:
+        try:
+            addr = ipaddress.ip_address(client_ip or "")
+        except ValueError:
+            addr = None
+        if addr is None or not any(addr in ipaddress.ip_network(n) for n in row.allowed_ips):
+            raise AuthError(403, "This key can't be used from this address")
+    today = utcnow().strftime("%Y-%m-%d")
+    if row.used_day != today:
+        row.used_day, row.used_today = today, 0
+    if row.daily_quota is not None and records and row.used_today + records > row.daily_quota:
+        raise AuthError(429, f"This key's daily quota of {row.daily_quota} records is used up")
+    row.used_today = (row.used_today or 0) + records
+    row.last_used_at = utcnow()
+    return row
 
 
 def user_from_api_token(session, token: str) -> User:
@@ -46,6 +121,11 @@ def user_from_api_token(session, token: str) -> User:
         expires = expires.replace(tzinfo=_dt.timezone.utc)
     if expires is not None and expires < utcnow():
         raise AuthError(401, "Token expired")
+    limits = TOKEN_LIMITS.get()
+    if limits is not None and (row.scopes or row.workspace):
+        limits.update(scopes=list(row.scopes) if row.scopes else None, workspace=row.workspace, token_id=row.id)
+    if limits is not None:
+        limits["mfa"] = bool(row.mfa)
     # refreshed at most once a minute: writing it on every request turns each page load (half a dozen parallel
     # reads) into a queue of writes, which on SQLite fails with "database is locked" behind any long writer
     now = utcnow()
@@ -55,6 +135,38 @@ def user_from_api_token(session, token: str) -> User:
     if last is None or now - last > _dt.timedelta(seconds=60):
         row.last_used_at = now
     return row.user
+
+
+# paths a scoped token may never use: managing tokens, accounts, organisations and the audit log
+_UNSCOPED_ONLY = ("/api/tokens", "/api/orgs", "/api/users", "/api/admin", "/api/audit", "/api/service-accounts")
+
+
+def enforce_token_limits(request, limits: dict):
+    """Refuse what a scoped or workspace-confined token may not do on this request."""
+    if not limits.get("scopes") and not limits.get("workspace"):
+        return
+    scopes = set(limits.get("scopes") or SCOPES)
+    path, method = request.url.path, request.method.upper()
+    reading = method in ("GET", "HEAD", "OPTIONS")
+    if path.startswith("/v1/predict/"):
+        if not reading and not scopes & {"predict", "write"}:
+            raise AuthError(403, "This token can't call prediction endpoints (it lacks the 'predict' scope)")
+        return
+    if scopes == {"predict"}:
+        raise AuthError(403, "This token can only call prediction endpoints (/v1/predict/...)")
+    if path.startswith(_UNSCOPED_ONLY) or (path.rstrip("/") == "/api/workspaces" and not reading):
+        raise AuthError(403, "A scoped token can't manage tokens, accounts, organisations, workspaces or the audit log")
+    if not reading and "write" not in scopes:
+        raise AuthError(403, "This token is read-only (it lacks the 'write' scope)")
+    confined = limits.get("workspace")
+    if confined and path.startswith("/api/workspaces/"):
+        name = path.split("/")[3]
+        if name and name != confined:
+            raise AuthError(404, "Workspace not found")
+
+
+def enforce_scope_for_predict(request):
+    enforce_token_limits(request, token_limits())
 
 
 # ── OIDC (Okta, Azure AD / Entra ID, Google, Keycloak, Auth0 …) ─────────────
@@ -131,6 +243,9 @@ def user_from_claims(session, claims: dict, *, group_roles: dict | None = None, 
 # ── RBAC ────────────────────────────────────────────────────────────────────
 
 def role_in(session, user: User, workspace: Workspace) -> str | None:
+    confined = token_limits().get("workspace")
+    if confined and workspace.name != confined:
+        return None                                   # a workspace-scoped token sees no other workspace
     if user.is_admin:
         return "admin"
     m = session.scalar(select(Membership).where(Membership.user_id == user.id,
@@ -178,6 +293,8 @@ def audit(session, actor: str, action: str, *, workspace: str | None = None, tar
                        prev_hash=prev, hash=_entry_hash(prev, ts.isoformat(), actor, action, workspace, target, details))
     session.add(entry)
     session.flush()
+    from .audit_sink import entry_dict
+    session.info.setdefault("audit_out", []).append(entry_dict(entry))     # streamed out once committed
     return entry
 
 

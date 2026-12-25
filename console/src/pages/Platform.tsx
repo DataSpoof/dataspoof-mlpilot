@@ -10,6 +10,7 @@ import { ago, bytes, compact, dateTime, metric, num, title as tt } from "../lib/
 import { Badge, Button, Card, DataTable, Empty, ErrorBox, KpiCard, KpiRow, Loading, PageHeader, Progress, StatusBadge, Tabs, cx } from "../components/ui";
 import DatasetJourney from "./DatasetJourney";
 import { Field, inputCls, Modal, Toast } from "../components/controls";
+import { SecondFactorSetup, SecurityPosture } from "../components/security";
 
 export function Home() {
   const { workspace, me } = useWorkspace();
@@ -131,7 +132,7 @@ export function Datasets() {
   const up = useAction(async (file: File) => {
     const fd = new FormData(); fd.append("file", file);
     if (uploadProject) fd.append("project_id", uploadProject);
-    const r = await fetch(wsPath(workspace, "/datasets"), { method: "POST", headers: { Authorization: `Bearer ${auth.token}` }, body: fd });
+    const r = await fetch(wsPath(workspace, "/datasets"), { method: "POST", headers: auth.headers(), body: fd });
     const j = await r.json(); if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : "Upload failed"); return j;
   });
   const d = detail.data;
@@ -241,13 +242,13 @@ export function Audit() {
 }
 
 export function Settings() {
-  const { workspace } = useWorkspace();
+  const { workspace, me } = useWorkspace();
   const members = useHub<any[]>("/api/workspaces/{ws}/members");
   const tokens = useHub<any[]>("/api/tokens");
   const plat = useHub<any>("/api/platform");
   const [name, setName] = useState("console");
   const [newTok, setNewTok] = useState<string | null>(null);
-  const create = useAction(() => api("POST", "/api/tokens", { name, days: 90 }));
+  const create = useAction(() => api("POST", "/api/tokens", { name, days: 30 }));
   const revoke = useAction((id: string) => api("DELETE", `/api/tokens/${id}`));
   return (
     <>
@@ -260,6 +261,8 @@ export function Settings() {
           <div className="mt-3 flex gap-2"><input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} /><Button icon={KeyRound} onClick={() => create.mutate(undefined, { onSuccess: (r: any) => setNewTok(r.token) })}>Create</Button></div>
           {newTok && <div className="mt-3 break-all rounded-lg bg-amber-50 p-3 text-[12.5px] text-amber-800">Copy it now, it won't be shown again:<br /><code>{newTok}</code></div>}
         </Card>
+        <SecondFactorSetup enrolled={!!me?.mfa_enrolled} />
+        <SecurityPosture />
         <Card title="Platform" className="xl:col-span-2">
           {plat.data && <div className="grid gap-4 md:grid-cols-3 text-[13px]"><div>MLPilot <b>{plat.data.version || "source tree"}</b><br />AutoPilot: {plat.data.autopilot_mode}</div>
             <div><div className="mb-1 font-semibold">Engines</div>{plat.data.engines.map((e: any) => <div key={e.name}>{e.name} {e.available ? "✓" : "– not installed"}</div>)}</div>

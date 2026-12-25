@@ -20,6 +20,19 @@ kernels are held in:
     No limits (the behaviour before 2.5): only for a Hub used by one trusted person.
 
 ``AC_HUB_KERNEL_READ_PATHS`` (separated by ``os.pathsep``) adds folders kernels may read, e.g. a shared data drive.
+
+Harder limits:
+
+``AC_HUB_KERNEL_ISOLATION=required``
+    Refuse to start a kernel unless the operating system enforces the boundary (``bwrap``). Use it in production.
+``AC_HUB_KERNEL_NETWORK=0``
+    No network: ``bwrap`` gives the kernel its own empty network namespace; ``guard`` refuses connections to
+    anything but this machine. Kernels then can't reach the Hub's API either.
+``AC_HUB_KERNEL_MEMORY_MB`` (default 4096), ``AC_HUB_KERNEL_CPU_SECONDS`` (0 = no limit), ``AC_HUB_KERNEL_PROCESSES``
+(default 256), ``AC_HUB_KERNEL_FILE_MB`` (largest file a kernel may write, default 2048)
+    Operating-system limits (``setrlimit``) on Linux and macOS; on Windows only the cell time limit applies.
+``AC_HUB_KERNEL_CELL_SECONDS`` (0 = no limit)
+    A cell still running after this long is interrupted, and the kernel restarted if it doesn't stop.
 """
 
 from __future__ import annotations
@@ -47,6 +60,55 @@ def mode() -> str:
     if want == "bwrap" and not shutil.which("bwrap"):
         raise RuntimeError("AC_HUB_KERNEL_SANDBOX=bwrap but bubblewrap is not installed (apt install bubblewrap)")
     return want
+
+
+def check_isolation(m: str) -> None:
+    """Refuse a weak sandbox when ``AC_HUB_KERNEL_ISOLATION=required``."""
+    if os.environ.get("AC_HUB_KERNEL_ISOLATION", "").strip().lower() == "required" and m != "bwrap":
+        raise RuntimeError("Notebooks need operating-system isolation on this Hub (AC_HUB_KERNEL_ISOLATION=required), "
+                           "but only the Python guard is available here: run the Hub on Linux with bubblewrap installed")
+
+
+def network_allowed() -> bool:
+    return os.environ.get("AC_HUB_KERNEL_NETWORK", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _num(name: str, default: float) -> float:
+    try:
+        return float(os.environ.get(name, default))
+    except ValueError:
+        return default
+
+
+def limits() -> dict:
+    """The operating-system limits for each kernel (0 = none)."""
+    return {"memory_mb": _num("AC_HUB_KERNEL_MEMORY_MB", 4096), "cpu_seconds": _num("AC_HUB_KERNEL_CPU_SECONDS", 0),
+            "processes": _num("AC_HUB_KERNEL_PROCESSES", 256), "file_mb": _num("AC_HUB_KERNEL_FILE_MB", 2048),
+            "cell_seconds": _num("AC_HUB_KERNEL_CELL_SECONDS", 0)}
+
+
+_LIMITS_CODE = (
+    "import os,resource,sys\n"
+    "L=[(resource.RLIMIT_AS,{mem}),(resource.RLIMIT_CPU,{cpu}),(getattr(resource,'RLIMIT_NPROC',None),{nproc}),"
+    "(resource.RLIMIT_FSIZE,{fsize}),(resource.RLIMIT_CORE,0)]\n"
+    "for r,v in L:\n"
+    " if r is not None and v is not None:\n"
+    "  try: resource.setrlimit(r,(v,v))\n"
+    "  except (ValueError,OSError): pass\n"
+    "os.execv(sys.argv[1],sys.argv[1:])\n")
+
+
+def limited_argv(cmd: list[str]) -> list[str]:
+    """``cmd`` started through a tiny Python that sets hard resource limits first (Linux and macOS)."""
+    if os.name == "nt" or not cmd:
+        return list(cmd)
+    lim = limits()
+    mb = lambda v: int(v * 1024 * 1024) if v > 0 else None  # noqa: E731
+    code = _LIMITS_CODE.format(mem=mb(lim["memory_mb"]) if sys.platform.startswith("linux") else None,
+                               cpu=int(lim["cpu_seconds"]) if lim["cpu_seconds"] > 0 else None,
+                               nproc=int(lim["processes"]) if lim["processes"] > 0 else None,
+                               fsize=mb(lim["file_mb"]))
+    return [sys.executable, "-c", code, *cmd]
 
 
 def describe(m: str | None = None) -> str:
@@ -126,7 +188,8 @@ def kernel_env(cwd: Path, m: str) -> dict:
         cfg = {"rw": [str(cwd)], "cache": str(cwd / ".cache"),
                "ro": [*python_roots(), package_dir(), *system_read_paths(), *extra_read_paths()],
                "list": [pkg_root],
-               "python": sorted({os.path.realpath(sys.executable), os.path.realpath(getattr(sys, "_base_executable", sys.executable))})}
+               "python": sorted({os.path.realpath(sys.executable), os.path.realpath(getattr(sys, "_base_executable", sys.executable))}),
+               "no_network": not network_allowed()}
         env[GUARD_ENV] = json.dumps(cfg)
     return env
 
@@ -141,7 +204,7 @@ def bwrap_argv(cmd: list[str], cwd: Path, *, ro: list[str] | None = None) -> lis
     folders. The kernel's connection file must be inside ``cwd``."""
     cwd = os.path.realpath(str(cwd))
     args = ["bwrap", "--die-with-parent", "--new-session", "--unshare-user-try", "--unshare-pid", "--unshare-ipc",
-            "--unshare-uts", "--unshare-cgroup-try", "--share-net",
+            "--unshare-uts", "--unshare-cgroup-try", "--share-net" if network_allowed() else "--unshare-net",
             "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]
     for p in ("/usr", "/lib", "/lib64", "/lib32", "/bin", "/sbin", "/opt/conda"):
         args += ["--ro-bind-try", p, p]

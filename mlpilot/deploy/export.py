@@ -110,14 +110,16 @@ def load_skops(path, *, trusted: list | None = None):
     return AutoML._from_parts(manifest, model, preprocess)
 
 
-def load_pickle(path):
-    """Load a ``format="pickle"`` export after checking its ``.sha256`` file."""
-    import joblib
+def load_pickle(path, *, trusted: bool | None = None):
+    """Load a ``format="pickle"`` export after checking its ``.sha256`` file, with the pickle allowlist
+    (``mlpilot.safe_pickle``) unless ``trusted=True``."""
+    from ..automl._persist import trust, unpickle
     path = Path(path)
     expected = path.with_name(path.name + ".sha256").read_text().split()[0]
     if file_sha256(path) != expected:
         raise ValueError(f"{path}: checksum mismatch - the file was modified or corrupted")
-    return joblib.load(path)
+    with trust(trusted):
+        return unpickle(path)
 
 
 def _to_onnx(model, path: Path, sample):

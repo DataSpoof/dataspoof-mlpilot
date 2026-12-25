@@ -10,6 +10,7 @@ import { Badge, Button, C, Card, DataTable, ErrorBox, KpiCard, KpiRow, KV, Loadi
   InlineLegend, Empty } from "../components/ui";
 import { RowMenu, Toast } from "../components/controls";
 import { DeploymentList, EndpointBox, ModelIcon, useDeploymentAction } from "../components/deploy";
+import { DeploymentKeys } from "../components/security";
 
 /** KPI row shared by Deployments, Registry and Serving. */
 export function DeploymentKpis({ k, costLabel = "Est. Monthly Cost" }: { k: any; costLabel?: string }) {
@@ -139,7 +140,7 @@ export function DeploymentDetail({ s, variant = "deployments", onToast }: { s: a
             )}
           </div>
         </>
-      ) : tab === "api" ? <Card title="API & Endpoints"><EndpointBox endpoint={s.endpoint} name={s.name} /><p className="mt-3 text-[13px] text-ink-700">On the Hub: GET shows the model and an example request, POST scores records. Authenticate with a Hub token (Authorization: Bearer, or X-API-Key). A standalone model server (mlpilot serve) answers POST /predict with its own AC_API_KEY.</p></Card>
+      ) : tab === "api" ? <div className="space-y-4"><Card title="API & Endpoints"><EndpointBox endpoint={s.endpoint} name={s.name} /><p className="mt-3 text-[13px] text-ink-700">On the Hub: GET shows the model and an example request, POST scores records. Authenticate with a deployment key below (X-API-Key), or a Hub token. A standalone model server (mlpilot serve) answers POST /predict with its own AC_API_KEY.</p></Card><DeploymentKeys name={s.name} /></div>
         : tab === "versions" ? <VersionHistory s={s} />
         : tab === "logs" ? <Card title="Request log"><DataTable dense rows={s.recent_requests} rowKey={(r: any) => r.ts} empty="No requests reported." columns={[{ key: "ts", header: "Time", render: (r: any) => dateTime(r.ts) }, { key: "status", header: "Status" }, { key: "latency_ms", header: "Latency (ms)" }, { key: "prediction", header: "Prediction" }, { key: "confidence", header: "Confidence", render: (r: any) => metric(r.confidence, 3) }]} /></Card>
         : tab === "scaling" ? <Card title="Scaling"><DeploymentDetailsKV s={s} /></Card>

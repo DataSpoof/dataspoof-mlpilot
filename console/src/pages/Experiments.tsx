@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { CartesianGrid, Legend as RLegend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { BookOpen, CircleDollarSign, Download, FileJson, FlaskConical, GitCommit, GitCompare, ListChecks, Play, Trophy, XCircle } from "lucide-react";
-import { useConsole, useHub } from "../lib/api";
+import { auth, useConsole, useHub } from "../lib/api";
 import { dateTime, duration, num, usd } from "../lib/format";
 import { Badge, Button, C, Card, DataTable, Empty, ErrorBox, KpiCard, KpiRow, Loading, PageHeader, StatusBadge, cx } from "../components/ui";
 import { Modal, SearchInput } from "../components/controls";
@@ -174,7 +174,7 @@ function ManifestModal({ id, onClose }: { id: string; onClose: () => void }) {
   const m = useHub<any>(`/api/runs/${id}/manifest`);
   const arts = useHub<any[]>(`/api/runs/${id}/artifacts`);
   const download = async (aid: string, name: string) => {
-    const r = await fetch(`/api/runs/${id}/artifacts/${aid}`, { headers: { Authorization: `Bearer ${sessionStorage.getItem("ach_token")}` } });
+    const r = await fetch(`/api/runs/${id}/artifacts/${aid}`, { headers: auth.headers() });
     const a = document.createElement("a"); a.href = URL.createObjectURL(await r.blob()); a.download = name.split("/").pop() || name; a.click();
   };
   return (

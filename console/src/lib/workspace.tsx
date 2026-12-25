@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
 type Me = { id: string; name?: string; email?: string; subject: string; is_admin: boolean; workspaces: Record<string, string>;
+  mfa_enrolled?: boolean; mfa?: boolean; mfa_required?: boolean;
   sample_workspaces?: string[] };
 type Ctx = { workspace: string; setWorkspace: (w: string) => void; me: Me | null; role: string | null; days: number; setDays: (d: number) => void;
   isSample: (w: string) => boolean };

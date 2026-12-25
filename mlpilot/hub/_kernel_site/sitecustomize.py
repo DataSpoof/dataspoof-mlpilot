@@ -182,6 +182,15 @@ def _install(cfg: dict) -> None:
                     program([exe] if exe else [])
             elif event in ("os.system", "os.startfile", "os.startfile/2", "pty.spawn"):
                 raise PermissionError("Running other programs from a notebook is turned off on this Hub.")
+            elif event in ("socket.connect", "socket.sendto", "socket.getaddrinfo") and cfg.get("no_network"):
+                addr = args[1] if len(args) > 1 else None
+                host = addr[0] if isinstance(addr, tuple) and addr else addr
+                if event == "socket.getaddrinfo":
+                    host = args[0]
+                if isinstance(host, bytes):
+                    host = host.decode(errors="replace")
+                if isinstance(host, str) and host not in ("127.0.0.1", "::1", "localhost") and not host.startswith("/"):
+                    raise PermissionError("Notebooks on this Hub have no network access (AC_HUB_KERNEL_NETWORK=0).")
         finally:
             busy.on = False
 
@@ -190,7 +199,7 @@ def _install(cfg: dict) -> None:
         "os.utime", "shutil.rmtree", "os.chflags", "os.lchflags", "os.setxattr", "os.removexattr", "os.rename",
         "os.link", "shutil.copyfile", "shutil.copytree", "shutil.move", "os.symlink", "sqlite3.connect",
         "subprocess.Popen", "os.exec", "os.spawn", "os.posix_spawn", "_winapi.CreateProcess", "os.system",
-        "os.startfile", "os.startfile/2", "pty.spawn"})
+        "os.startfile", "os.startfile/2", "pty.spawn", "socket.connect", "socket.sendto", "socket.getaddrinfo"})
     sys.addaudithook(hook)
 
     # ── readers that open files in native code (no audit event): check their path arguments ──────────────

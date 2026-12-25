@@ -28,15 +28,27 @@ Include the affected version, how to reproduce the problem, and its impact. You'
   `gh attestation verify <file> --repo DataSpoof/dataspoof-mlpilot`.
 - **Software bill of materials:** every GitHub release includes a CycloneDX SBOM.
 - **Dependency audits:** every build checks Python dependencies with `pip-audit` and Rust
-  dependencies with `cargo audit`.
+  dependencies with `cargo audit`. A weekly `security` workflow runs:
+  - gitleaks over the whole history;
+  - `npm audit` on the Console;
+  - pip-audit on a hash-pinned lock of the Hub's dependencies;
+  - CodeQL;
+  - parser fuzzing;
+  - an OWASP ZAP baseline scan.
 
 ## Security properties of the library
 
 - **No unsafe pipeline files:** saved pipelines, data contracts, monitors and registry metadata
   are plain JSON, never pickle.
-- **Checked model files:** trained models (joblib) are verified against a SHA-256 checksum
-  before loading. Unpickling still runs code, so only load models from sources you trust, or
-  export to ONNX.
+- **Model files can't run code:** trained models (joblib) are verified against a SHA-256
+  checksum, then unpickled through an allowlist of model classes. A file that would call
+  `os.system`, `eval` or a file reader is refused before anything runs. Signed models
+  (`AC_MODEL_PUBLIC_KEY`) can be required too.
+- **Hub:** TLS enforcement, rate limits and lockout, scoped and expiring tokens,
+  deployment-only keys, HttpOnly session cookies with CSRF checks, a second factor for
+  approvals, encryption at rest, personal-data masking, notebook sandboxing, and an audit
+  log streamed off the server. See the
+  [Hub security guide](https://github.com/DataSpoof/dataspoof-mlpilot/blob/main/docs/guide/hub-security.md).
 - **SQL:** values are always bound as parameters, and identifiers are quoted.
 - **Credentials:** passwords and tokens are redacted from reprs, logs and reports.
 - **REST API:**

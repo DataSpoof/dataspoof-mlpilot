@@ -1,6 +1,6 @@
 "use strict";
 // MLPilot Hub · Command Center. Every value rendered goes through esc(); the token lives in
-// sessionStorage only; no inline handlers (the CSP forbids them) - clicks are delegated by data-act.
+// an HttpOnly session cookie only (the page never holds the token); no inline handlers (the CSP forbids them) - clicks are delegated by data-act.
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
@@ -12,7 +12,7 @@ const toDate = (iso) => new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : iso + 
 const when = (iso) => iso ? esc(toDate(iso).toLocaleString()) : "–";
 const ago = (iso) => { if (!iso) return "–"; const s = (Date.now() - toDate(iso)) / 1000;
   return `<span style="white-space:nowrap">${esc(s < 60 ? "just now" : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : `${Math.floor(s / 86400)} d ago`)}</span>`; };
-let token = sessionStorage.getItem("ach_token") || "";
+const csrf = () => { const m = document.cookie.match(/(?:^|; )mlpilot_csrf=([^;]+)/); return m ? decodeURIComponent(m[1]) : ""; };
 let me = null, ws = null, view = "dashboard", state = {}, poll = null;
 
 function toast(text, err) {
@@ -21,7 +21,7 @@ function toast(text, err) {
 }
 
 async function api(method, path, body, isForm) {
-  const headers = {"Authorization": "Bearer " + token};
+  const headers = {"X-CSRF-Token": csrf()};
   if (body && !isForm) headers["Content-Type"] = "application/json";
   const res = await fetch(path, {method, headers, body: body ? (isForm ? body : JSON.stringify(body)) : undefined});
   if (res.status === 401) { signOut(); throw new Error("Session expired"); }
@@ -37,7 +37,10 @@ async function api(method, path, body, isForm) {
 }
 const W = (p) => `/api/workspaces/${encodeURIComponent(ws)}${p}`;
 
-function signOut() { sessionStorage.removeItem("ach_token"); token = ""; $("#shell").hidden = true; $("#login").hidden = false; }
+function signOut() {
+  fetch("/api/session", {method: "DELETE", headers: {"X-CSRF-Token": csrf()}}).catch(() => {});
+  $("#shell").hidden = true; $("#login").hidden = false;
+}
 
 // ── building blocks ─────────────────────────────────────────────────────
 function table(cols, rows, opts = {}) {
@@ -543,7 +546,7 @@ const ACT = {
     toast(r.status === "pending_approval" ? "Promotion requested - a second approver must approve it" : `Moved to ${stage}`); render(); },
   async "rg-approve"(el) { await api("POST", `/api/promotions/${el.dataset.id}/approve`, {note: ($(`[data-pnote="${el.dataset.id}"]`) || {}).value || null}); toast("Approved"); render(); },
   async "rg-reject"(el) { await api("POST", `/api/promotions/${el.dataset.id}/reject`, {note: ($(`[data-pnote="${el.dataset.id}"]`) || {}).value || null}); toast("Rejected"); render(); },
-  async "rg-download"(el, e) { e.preventDefault(); const res = await fetch(el.getAttribute("href"), {headers: {"Authorization": "Bearer " + token}});
+  async "rg-download"(el, e) { e.preventDefault(); const res = await fetch(el.getAttribute("href"));
     if (!res.ok) return toast("Download failed", true); const url = URL.createObjectURL(await res.blob()); const a = document.createElement("a");
     a.href = url; a.download = `${state.rgSel}-v${el.dataset.version}.tar.gz`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 2000); },
   async "dp-create"() { const strategy = $("#dp-strategy").value;
@@ -613,7 +616,7 @@ async function render() {
 }
 
 async function start() {
-  if (!token) { $("#login").hidden = false; return; }
+  if (!csrf()) { $("#login").hidden = false; return; }
   try { me = await api("GET", "/api/me"); } catch (e) { return; }
   $("#login").hidden = true; $("#shell").hidden = false;
   $("#who").textContent = (me.email || me.name || me.subject) + (me.is_admin ? " · platform admin" : "");
@@ -623,7 +626,13 @@ async function start() {
   const h = location.hash.slice(1); if (TITLES[h]) view = h;
   render();
 }
-$("#signin").addEventListener("click", () => { token = $("#token").value.trim(); if (token) { sessionStorage.setItem("ach_token", token); start(); } });
+$("#signin").addEventListener("click", async () => {
+  const t = $("#token").value.trim(); if (!t) return;
+  const res = await fetch("/api/session", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({token: t})});
+  $("#token").value = "";
+  if (!res.ok) { toast("That token was not accepted", true); return; }
+  start();
+});
 $("#token").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#signin").click(); });
 $("#signout").addEventListener("click", signOut);
 $("#menu").addEventListener("click", () => $("#side").classList.toggle("open"));

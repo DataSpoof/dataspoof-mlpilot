@@ -57,7 +57,7 @@ export default function QuickStart() {
     setErr(null); setUploading(true);
     try {
       const fd = new FormData(); fd.append("file", file);
-      const r = await fetch(wsPath(workspace, "/datasets"), { method: "POST", headers: { Authorization: `Bearer ${auth.token}` }, body: fd });
+      const r = await fetch(wsPath(workspace, "/datasets"), { method: "POST", headers: auth.headers(), body: fd });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : "Upload failed");
       setDsId(j.id); datasets.refetch();

@@ -166,7 +166,7 @@ def add_job_routes(app, d):
                              rows=out.height, columns=out.width, schema=info["schema"], profile=info["profile"], quality=info["quality"],
                              quality_score=info["quality_score"], domain=info["domain"], fingerprint=info["fingerprint"],
                              artifact_uri=out_uri, size_bytes=len(blob), zone="gold", format="parquet", status="active",
-                             created_by=user_id)
+                             created_by=user_id, personal_data=info.get("personal_data") or {})
                 s.add(nd)
                 j = s.get(ComputeJob, job_id)
                 j.status, j.progress, j.finished_at = "completed", 1.0, utcnow()

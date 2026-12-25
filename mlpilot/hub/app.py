@@ -10,6 +10,8 @@ Run: ``mlpilot hub serve`` (or ``uvicorn mlpilot.hub.app:app``). Configuration
 * ``AC_HUB_MAX_ARTIFACT_MB`` upload limit (default 500)
 * ``AC_MODEL_PUBLIC_KEY``   if set, uploaded models must carry a valid signature
 * ``AC_HUB_OPA_URL``        Open Policy Agent for access and promotion decisions (see hub.policy)
+* ``AC_HUB_REQUIRE_HTTPS`` / ``AC_HUB_RATE_LIMIT`` / ``AC_HUB_PREDICT_RATE_LIMIT`` / ``AC_HUB_LOCKOUT``   transport
+  and abuse protection (see hub.protection)
 
 Any of these may be a secret reference (``vault://secret/hub#database_url``, ``aws-sm://...``,
 ``file:///run/secrets/...``) instead of the value; see ``mlpilot.secretstore``.
@@ -34,8 +36,10 @@ from sqlalchemy import func, select
 
 from .db import (QUOTA_KEYS, ROLES, STAGES, ApiToken, AuditEntry, Membership, ModelVersion, MonitorResult,
                  Organization, PromotionRequest, Run, Usage, User, Workspace, init_db, utcnow)
-from .security import (AuthError, OIDCVerifier, audit, create_token, require_role, role_in, user_from_api_token,
-                       user_from_claims, verify_audit_chain)
+from . import sessions as web_sessions
+from .security import (MAX_TOKEN_DAYS, TOKEN_LIMITS, AuthError, OIDCVerifier, audit, create_token,
+                       enforce_token_limits, require_role, role_in, token_limits, user_from_api_token, user_from_claims,
+                       verify_audit_chain)
 from .storage import ArtifactStore, sha256, untar_to
 
 _NAME = r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,99}$"
@@ -68,10 +72,22 @@ class MemberIn(BaseModel):
     role: str = Field(pattern="^(viewer|data_scientist|approver|admin)$")
 
 
+class SessionIn(BaseModel):
+    token: str = Field(min_length=10, max_length=4096)
+
+
+class CodeIn(BaseModel):
+    code: str = Field(min_length=6, max_length=12)
+
+
 class TokenIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
-    days: int | None = Field(default=90, ge=1, le=3650)
+    days: int | None = Field(default=30, ge=1, le=MAX_TOKEN_DAYS)
     for_user: str | None = None    # platform admins can mint tokens for service accounts
+    scopes: list[str] | None = None   # subset of read / write / predict; None = everything the owner can do
+    workspace: str | None = Field(default=None, max_length=100)   # confine the token to one workspace
+
+
 
 
 class ServiceAccountIn(BaseModel):
@@ -115,6 +131,22 @@ class MonitorIn(BaseModel):
 
 # ── helpers ─────────────────────────────────────────────────────────────────
 
+def _metrics_field(raw: str | None) -> dict:
+    """The ``metrics`` form field of a model upload: a JSON object of numbers (422 otherwise)."""
+    if not raw:
+        return {}
+    try:
+        value = json.loads(raw, parse_constant=lambda c: (_ for _ in ()).throw(ValueError(f"{c} isn't allowed")))
+    except ValueError as exc:
+        raise HTTPException(422, f"metrics must be a JSON object, e.g. {{\"auc\": 0.91}}: {exc}") from None
+    if not isinstance(value, dict):
+        raise HTTPException(422, 'metrics must be a JSON object, e.g. {"auc": 0.91}')
+    return value
+
+
+_NEVER_SHOWN = {"token_hash", "key_hash", "secret_hash", "csrf_hash", "totp_secret", "totp_last_step"}
+
+
 def _jsonable(obj) -> Any:
     if isinstance(obj, list):
         return [_jsonable(o) for o in obj]
@@ -123,7 +155,7 @@ def _jsonable(obj) -> Any:
         for c in obj.__table__.columns:
             v = getattr(obj, c.name)
             out[c.name] = v.isoformat() if hasattr(v, "isoformat") else v
-        return {k: v for k, v in out.items() if k not in ("token_hash",)}
+        return {k: v for k, v in out.items() if k not in _NEVER_SHOWN}
     return obj
 
 
@@ -169,21 +201,92 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
                   description="Experiment tracking, model registry, approvals, monitoring and audit.")
     app.state.Session, app.state.store = Session, store
 
+    from ..redact import install_logging_filter, redact
+    from .audit_sink import install as install_audit_sink
+    from .audit_sink import sinks as audit_sinks
+    install_logging_filter()
+    audit_sinks()                            # a bad AC_HUB_AUDIT_SINK fails at start-up, not on the first entry
+    install_audit_sink()
+
+    def security_posture() -> list[dict]:
+        """Each production control: on or off, and what to set (shown to admins and logged at start-up)."""
+        from . import sandbox, sessions
+        from .storage import Encryptor
+        try:
+            kernel_mode = sandbox.mode()
+        except Exception:  # noqa: BLE001
+            kernel_mode = "unavailable"
+        checks = [
+            ("database", not database_url.startswith("sqlite"), "PostgreSQL",
+             "SQLite is for trials on one machine: set AC_HUB_DATABASE_URL=postgresql+psycopg://..."),
+            ("encryption_at_rest", Encryptor.from_env() is not None, "artifacts and datasets encrypted",
+             "set AC_HUB_ENCRYPTION_KEY (mlpilot hub new-key)"),
+            ("https", os.environ.get("AC_HUB_REQUIRE_HTTPS", "auto") != "0", "plain HTTP refused from other machines",
+             "AC_HUB_REQUIRE_HTTPS=0 accepts plain HTTP from anywhere"),
+            ("second_factor", sessions.mfa_required(), "approvals and admin actions need a second factor",
+             "set AC_HUB_REQUIRE_MFA=1"),
+            ("single_sign_on", verifier is not None, "OIDC sign-in", "set AC_OIDC_ISSUER and AC_OIDC_AUDIENCE"),
+            ("audit_copy", bool(audit_sinks()), "audit log copied outside the database", "set AC_HUB_AUDIT_SINK"),
+            ("alerts", bool(os.environ.get("AC_HUB_ALERT_WEBHOOK")), "security alerts sent", "set AC_HUB_ALERT_WEBHOOK"),
+            ("notebook_isolation", kernel_mode == "bwrap" or not os.environ.get("AC_HUB_NOTEBOOKS"),
+             "notebooks isolated by the operating system (or notebooks off)",
+             f"notebooks use the '{kernel_mode}' sandbox: run on Linux with bubblewrap, AC_HUB_KERNEL_ISOLATION=required"),
+            ("model_loading", os.environ.get("AC_TRUST_PICKLES", "0") not in ("1", "true", "yes"),
+             "models load through the allowlist", "AC_TRUST_PICKLES=1 lets any model file run code"),
+        ]
+        return [{"control": k, "ok": bool(ok), "detail": good if ok else fix} for k, ok, good, fix in checks]
+
+    import logging as _logging
+    for c in security_posture():
+        if not c["ok"]:
+            _logging.getLogger("mlpilot.hub").warning("Security: %s: %s", c["control"], c["detail"])
+
     @app.exception_handler(AuthError)
     async def _auth_error(_req, exc: AuthError):
-        return JSONResponse({"detail": exc.message}, status_code=exc.status)
+        return JSONResponse({"detail": redact(exc.message)}, status_code=exc.status)
+
+    @app.exception_handler(HTTPException)
+    async def _http_error(_req, exc: HTTPException):
+        detail = exc.detail
+        if isinstance(detail, str):
+            detail = redact(detail)
+        elif isinstance(detail, dict):
+            detail = {k: redact(v) if isinstance(v, str) else [redact(x) if isinstance(x, str) else x for x in v]
+                      if isinstance(v, list) else v for k, v in detail.items()}
+        return JSONResponse({"detail": detail}, status_code=exc.status_code, headers=getattr(exc, "headers", None))
+
+    @app.exception_handler(Exception)
+    async def _unexpected(req, exc: Exception):
+        # never echo internals: log them (redacted) with an id, and give the caller only the id
+        import logging
+        import uuid as _uuid
+        ref = _uuid.uuid4().hex[:12]
+        logging.getLogger("mlpilot.hub").exception("Unhandled error %s on %s %s", ref, req.method, req.url.path)
+        return JSONResponse({"detail": f"Something went wrong on the Hub (reference {ref}); the operator can find "
+                                       "it in the Hub's log."}, status_code=500)
 
     @app.exception_handler(PolicyUnavailable)
     async def _policy_down(_req, exc: PolicyUnavailable):
         return JSONResponse({"detail": "The policy service is unavailable; the request was refused."}, status_code=503)
 
+    def _on_lockout(host, path):
+        with Session() as side:            # recorded even though the request itself was refused
+            audit(side, f"ip:{host}", "security.lockout", target=path, ip=host,
+                  details={"reason": "too many rejected credentials"})
+            side.commit()
+
+    from .protection import install as install_protection
+    install_protection(app, on_lockout=_on_lockout)        # HTTPS, rate limits, lockout (wrapped by the headers below)
+
     @app.middleware("http")
     async def _security_headers(request: Request, call_next):
         token = _REQUEST.set((request.method, request.url.path))      # for policy decisions
+        limits = TOKEN_LIMITS.set({})                                   # filled in by sign-in (see security.py)
         try:
             resp = await call_next(request)
         finally:
             _REQUEST.reset(token)
+            TOKEN_LIMITS.reset(limits)
         resp.headers.update({"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
                              "Referrer-Policy": "no-referrer", "Cache-Control": "no-store"})
         if "content-security-policy" not in resp.headers:          # a route may set a stricter one (report exports)
@@ -221,15 +324,27 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
     def current_user(request: Request, session=Depends(db, scope="function")) -> User:
         header = request.headers.get("authorization", "")
         if not header.lower().startswith("bearer "):
-            raise AuthError(401, "Send 'Authorization: Bearer <token>' (an API token or an OIDC token)")
-        token = header[7:].strip()
-        if token.startswith("ach_"):
-            user = user_from_api_token(session, token)
-        elif verifier is not None:
-            user = user_from_claims(session, verifier.claims(token), group_roles=group_roles)
+            web = web_sessions.current(session, request)        # the Console's HttpOnly cookie
+            if web is None:
+                raise AuthError(401, "Send 'Authorization: Bearer <token>' (an API token or an OIDC token)")
+            user = web.user
         else:
-            raise AuthError(401, "Invalid token")
+            token = header[7:].strip()
+            if token.startswith("ach_"):
+                user = user_from_api_token(session, token)
+            elif verifier is not None:
+                claims = verifier.claims(token)
+                user = user_from_claims(session, claims, group_roles=group_roles)
+                amr = claims.get("amr") or []
+                limits = token_limits()
+                if isinstance(limits, dict) and web_sessions.MFA_AMR & {str(x).lower() for x in
+                                                                       (amr if isinstance(amr, list) else [amr])}:
+                    limits["mfa"] = True
+            else:
+                raise AuthError(401, "Invalid token")
+        web_sessions.note_header_code(session, request, user)
         request.state.actor = user.email or user.subject
+        enforce_token_limits(request, token_limits())
         meter(session, user.org_id, "api_calls")
         return user
 
@@ -331,6 +446,85 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
         return Response((Path(__file__).parent / "ui.js").read_text(encoding="utf-8"), media_type="text/javascript")
 
     # ── identity ────────────────────────────────────────────────────────────
+    # ── browser sessions and second factor ──────────────────────────────────
+    @app.post("/api/session")
+    def sign_in(body: SessionIn, request: Request, session=Depends(db, scope="function")):
+        """Exchange a token (API or OIDC) for an HttpOnly session cookie; the browser keeps no token."""
+        tok = body.token.strip()
+        if tok.startswith("ach_"):
+            user = user_from_api_token(session, tok)
+        elif verifier is not None:
+            claims = verifier.claims(tok)
+            user = user_from_claims(session, claims, group_roles=group_roles)
+            amr = claims.get("amr") or []
+            if web_sessions.MFA_AMR & {str(x).lower() for x in (amr if isinstance(amr, list) else [amr])}:
+                token_limits()["mfa"] = True
+        else:
+            raise AuthError(401, "Invalid token")
+        resp = JSONResponse({})
+        info = web_sessions.start(session, user, request, resp)
+        audit(session, user.email or user.subject, "session.started", target=user.subject,
+              details={"session": info["session"]}, ip=ip(request))
+        session.commit()
+        resp.body = resp.render({**info, "user": user.email or user.subject, "mfa": bool(token_limits().get("mfa")),
+                                 "mfa_enrolled": bool(user.totp_enabled)})
+        resp.headers["content-length"] = str(len(resp.body))
+        return resp
+
+    @app.delete("/api/session")
+    def sign_out(request: Request, session=Depends(db, scope="function")):
+        resp = JSONResponse({"signed_out": True})
+        web_sessions.end(session, request, resp)
+        return resp
+
+    @app.post("/api/session/mfa")
+    def confirm_session(body: CodeIn, request: Request, user: User = Depends(current_user),
+                        session=Depends(db, scope="function")):
+        """Confirm this browser session with an authenticator code (needed for approvals when MFA is required)."""
+        sid = token_limits().get("web_session")
+        if not sid:
+            raise AuthError(400, "Only a browser session can be confirmed; API callers send an X-MFA-Code header")
+        if not web_sessions.verify_user_code(session, user, body.code):
+            audit(session, request.state.actor, "security.mfa_failed", target=user.subject, ip=ip(request))
+            session.commit()
+            raise AuthError(401, "That code is wrong, expired or already used")
+        from .db import WebSession
+        row = session.get(WebSession, sid)
+        import datetime as _dt
+        mins = web_sessions._minutes("AC_HUB_MFA_MINUTES", 60)
+        row.mfa_until = utcnow() + _dt.timedelta(minutes=mins)
+        audit(session, request.state.actor, "session.mfa_confirmed", target=user.subject, ip=ip(request))
+        return {"mfa": True, "minutes": mins}
+
+    @app.post("/api/me/mfa/setup")
+    def mfa_setup(request: Request, user: User = Depends(current_user), session=Depends(db, scope="function")):
+        """Start enrolling an authenticator app: returns the secret and an otpauth:// link (shown once)."""
+        if user.totp_enabled:
+            raise AuthError(409, "An authenticator is already set up; remove it first (DELETE /api/me/mfa)")
+        secret = web_sessions.new_totp_secret()
+        user.totp_secret, user.totp_enabled, user.totp_last_step = web_sessions.seal_secret(secret), False, None
+        return {"secret": secret, "otpauth_uri": web_sessions.otpauth_uri(secret, user.email or user.subject),
+                "next": "POST /api/me/mfa/enable with a code from the app"}
+
+    @app.post("/api/me/mfa/enable")
+    def mfa_enable(body: CodeIn, request: Request, user: User = Depends(current_user), session=Depends(db, scope="function")):
+        if not user.totp_secret:
+            raise AuthError(400, "Start with POST /api/me/mfa/setup")
+        step = web_sessions.check_totp(web_sessions.open_secret(user.totp_secret), body.code)
+        if step is None:
+            raise AuthError(401, "That code doesn't match; check the time on your phone and try again")
+        user.totp_enabled, user.totp_last_step = True, step
+        audit(session, request.state.actor, "mfa.enabled", target=user.subject, ip=ip(request))
+        return {"mfa_enrolled": True}
+
+    @app.delete("/api/me/mfa")
+    def mfa_remove(request: Request, user: User = Depends(current_user), session=Depends(db, scope="function")):
+        if user.totp_enabled and not token_limits().get("mfa"):
+            raise AuthError(403, "Removing your authenticator needs a current code (X-MFA-Code header)")
+        user.totp_secret, user.totp_enabled, user.totp_last_step = None, False, None
+        audit(session, request.state.actor, "mfa.removed", target=user.subject, ip=ip(request))
+        return {"mfa_enrolled": False}
+
     @app.get("/api/me")
     def me(user: User = Depends(current_user), session=Depends(db, scope="function")):
         rows = session.execute(select(Workspace.name, Membership.role).join(
@@ -338,8 +532,15 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
         workspaces = {n: r for n, r in rows}
         if user.is_admin:
             workspaces = {w.name: "admin" for w in session.scalars(select(Workspace))}
+        confined = token_limits().get("workspace")
+        if confined:
+            workspaces = {k: v for k, v in workspaces.items() if k == confined}
         samples = sorted(n for n in session.scalars(select(Workspace.name).where(Workspace.sample.is_(True))) if n in workspaces)
-        return {**_jsonable(user), "workspaces": workspaces, "sample_workspaces": samples}
+        limits = token_limits()
+        return {**_jsonable(user), "workspaces": workspaces, "sample_workspaces": samples,
+                "mfa_enrolled": bool(user.totp_enabled), "mfa": bool(limits.get("mfa")),
+                "mfa_required": web_sessions.mfa_required(),
+                "token_scopes": limits.get("scopes"), "token_workspace": limits.get("workspace")}
 
     @app.post("/api/tokens", status_code=201)
     def new_token(body: TokenIn, request: Request, user: User = Depends(current_user), session=Depends(db, scope="function")):
@@ -347,12 +548,19 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
         if body.for_user:
             if not user.is_admin:
                 raise AuthError(403, "Only platform admins can create tokens for other accounts")
+            web_sessions.require_mfa(user, "Creating a token for another account")
             owner = session.scalar(select(User).where((User.id == body.for_user) | (User.subject == body.for_user)
                                                       | (User.email == body.for_user)))
             if owner is None:
                 raise AuthError(404, "User not found")
-        token = create_token(session, owner, body.name, body.days)
-        audit(session, request.state.actor, "token.created", target=owner.subject, details={"name": body.name},
+        if body.workspace:
+            ws_row = session.scalar(select(Workspace).where(Workspace.name == body.workspace))
+            if ws_row is None or role_in(session, owner, ws_row) is None:
+                raise AuthError(404, "Workspace not found")
+        token = create_token(session, owner, body.name, body.days, scopes=body.scopes, workspace=body.workspace,
+                             mfa=bool(token_limits().get("mfa")))
+        audit(session, request.state.actor, "token.created", target=owner.subject,
+              details={"name": body.name, "scopes": body.scopes or "all", "workspace": body.workspace, "days": body.days},
               ip=ip(request))
         return {"token": token, "note": "Store it now: it is not shown again."}
 
@@ -374,6 +582,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
                         session=Depends(db, scope="function")):
         if not user.is_admin:
             raise AuthError(403, "Only platform admins can create service accounts")
+        web_sessions.require_mfa(user, "Creating a service account")
         sa = User(subject=f"service:{body.name}", name=body.name, is_service=True)
         session.add(sa)
         session.flush()
@@ -457,6 +666,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
                      session=Depends(db, scope="function")):
         if not user.is_admin:
             raise AuthError(403, "Only platform admins can assign users to organisations")
+        web_sessions.require_mfa(user, "Assigning users to organisations")
         org = org_named(session, org_name)
         target = session.scalar(select(User).where((User.id == body.user) | (User.subject == body.user)
                                                    | (User.email == body.user)))
@@ -517,6 +727,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
                    session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "admin")
+        web_sessions.require_mfa(user, "Changing workspace members")
         target = session.scalar(select(User).where((User.id == body.user) | (User.subject == body.user)
                                                    | (User.email == body.user)))
         if target is None:                      # pre-provision by email; matched on first SSO login
@@ -630,7 +841,12 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
             mf = root / "manifest.json"
             if not mf.exists():
                 raise HTTPException(422, "Artifact has no manifest.json (save the model with model.save())")
-            manifest = json.loads(mf.read_text(encoding="utf-8"))
+            try:
+                manifest = json.loads(mf.read_text(encoding="utf-8"))
+            except (ValueError, UnicodeDecodeError) as exc:
+                raise HTTPException(422, f"The artifact's manifest.json isn't valid JSON: {exc}") from None
+            if not isinstance(manifest, dict):
+                raise HTTPException(422, "The artifact's manifest.json must be a JSON object")
             model_file = root / str(manifest.get("model_file", ""))
             if not model_file.is_file() or sha256(model_file.read_bytes()) != manifest.get("model_sha256"):
                 raise HTTPException(422, "Model file checksum doesn't match its manifest")
@@ -651,7 +867,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
         uri = store.put(blob, ws.id, model_name, f"v{version}.tar.gz")
         task = manifest.get("task", {}).get("task") if isinstance(manifest.get("task"), dict) else manifest.get("kind")
         mv = ModelVersion(workspace_id=ws.id, model_name=model_name, version=version, stage="dev", task=task,
-                          target=manifest.get("target"), metrics=json.loads(metrics) if metrics else {},
+                          target=manifest.get("target"), metrics=_metrics_field(metrics),
                           description=description, run_id=run_id, artifact_uri=uri, artifact_sha256=sha256(blob),
                           model_sha256=manifest.get("model_sha256"), signed=signed, created_by=user.id,
                           artifact_bytes=len(blob))
@@ -747,6 +963,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
                       ip=ip(request))
                 return JSONResponse({"status": "pending_approval", "request": _jsonable(req)}, status_code=202)
             authorize(session, user, ws, "approver")
+            web_sessions.require_mfa(user, "Promoting a model to production")
         else:
             authorize(session, user, ws, "data_scientist")
         apply_stage(session, mv, body.stage, request.state.actor, body.reason, request)
@@ -774,6 +991,8 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
             raise HTTPException(409, f"Request already {req.status}")
         if approve and req.requested_by == user.id:
             raise AuthError(403, "Four-eyes rule: someone other than the requester must approve")
+        if approve:
+            web_sessions.require_mfa(user, "Approving a production promotion")
         if approve:
             failures = check_gates(ws, mv, session=session, to_stage=req.to_stage, user=user)   # policy may have changed
             if failures:
@@ -835,11 +1054,21 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
         q = audit_query(session, user, workspace_name)
         return _jsonable(list(session.scalars(q.order_by(AuditEntry.id.desc()).limit(min(limit, 5000)))))
 
+    @app.get("/api/security/posture")
+    def posture(user: User = Depends(current_user)):
+        if not user.is_admin:
+            raise AuthError(403, "Only platform admins can see the security posture")
+        rows = security_posture()
+        return {"controls": rows, "score": f"{sum(r['ok'] for r in rows)}/{len(rows)}"}
+
     @app.get("/api/audit/verify")
     def verify_audit(user: User = Depends(current_user), session=Depends(db, scope="function")):
         if not user.is_admin:
             raise AuthError(403, "Only platform admins can verify the audit log")
-        return verify_audit_chain(session)
+        result = verify_audit_chain(session)
+        if not result.get("valid"):
+            audit(session, user.email or user.subject, "security.audit_chain_broken", details=result)
+        return result
 
     @app.get("/api/audit/export", response_class=PlainTextResponse)
     def export_audit(workspace_name: str | None = None, user: User = Depends(current_user), session=Depends(db, scope="function")):
@@ -872,7 +1101,7 @@ def bootstrap_admin(database_url: str | None = None, name: str = "admin", email:
             user = User(subject=subject, name=name, email=email, is_admin=True)
             session.add(user)
             session.flush()
-        token = create_token(session, user, "bootstrap", 30)
+        token = create_token(session, user, "bootstrap", 7)
         audit(session, "cli", "admin.bootstrap", target=subject)
         session.commit()
     return token

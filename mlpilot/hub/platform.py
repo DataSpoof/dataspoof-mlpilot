@@ -28,7 +28,7 @@ from sqlalchemy import func, select
 
 from .db import (AuditEntry, AutopilotRun, Dataset, Deployment, ModelVersion, MonitorResult, Project, PromotionRequest,
                  Run, User, Workflow, Workspace, utcnow)
-from .security import AuthError, audit
+from .security import AuthError, audit, role_in
 
 _NAME = r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,99}$"
 ENVIRONMENTS = ("dev", "staging", "production")
@@ -224,6 +224,14 @@ def _numbers_with_gaps(df: pl.DataFrame) -> pl.DataFrame:
     return df.with_columns(out) if out else df
 
 
+class PrivacyIn(BaseModel):
+    purpose: str | None = Field(default=None, max_length=300)
+    lawful_basis: str | None = Field(default=None, pattern="^(consent|legitimate_use|contract|legal_obligation|"
+                                                              "vital_interest|public_task|other)$")
+    retention_days: int | None = Field(default=None, ge=1, le=36500)
+    personal_columns: dict[str, list[str]] | None = None    # correct the scan: {column: [kinds]} ([] = not personal)
+
+
 def _summaries(df: pl.DataFrame) -> dict:
     """Schema, profile, quality and domain summaries stored with a dataset version."""
     from ..orchestration.tools import frame_fingerprint
@@ -257,7 +265,15 @@ def _summaries(df: pl.DataFrame) -> dict:
             "profile": {"rows": prof.rows, "missing_pct": prof.missing_pct, "duplicate_rows": prof.duplicate_rows,
                         "columns": cols, "insights": [str(i) for i in (prof.insights or [])][:20]},
             "quality": quality, "quality_score": quality["score"], "domain": domain,
-            "fingerprint": frame_fingerprint(df)}
+            "fingerprint": frame_fingerprint(df), "personal_data": _personal(df)}
+
+
+def _personal(df: pl.DataFrame) -> dict:
+    from .privacy import scan
+    try:
+        return scan(df)
+    except Exception:  # noqa: BLE001 - a scan problem never blocks storing the data
+        return {}
 
 
 def _hub_note(note):
@@ -306,7 +322,12 @@ def add_platform_routes(app, deps: SimpleNamespace):
                      parent_id=parent.id if parent else None, transform=transform or [], rows=df.height,
                      columns=df.width, schema=info["schema"], profile=info["profile"], quality=info["quality"],
                      quality_score=info["quality_score"], domain=info["domain"], fingerprint=info["fingerprint"],
-                     artifact_uri=uri, size_bytes=len(blob), created_by=user.id)
+                     artifact_uri=uri, size_bytes=len(blob), created_by=user.id,
+                     personal_data=info.get("personal_data") or {})
+        prev = session.scalar(select(Dataset).where(Dataset.workspace_id == ws.id, Dataset.name == name)
+                              .order_by(Dataset.version.desc()).limit(1))
+        if prev is not None:                       # a new version keeps the purpose and retention it was given
+            ds.purpose, ds.retention_days, ds.lawful_basis = prev.purpose, prev.retention_days, prev.lawful_basis
         session.add(ds)
         session.flush()
         meter(session, ws.org_id, "storage_bytes", len(blob))
@@ -471,7 +492,75 @@ def add_platform_routes(app, deps: SimpleNamespace):
     def preview_dataset(dataset_id: str, rows: int = 50, user: User = Depends(current_user), session=Depends(db, scope="function")):
         d = dataset_row(session, user, dataset_id, "viewer")
         df = load_frame(d).head(max(1, min(rows, 1000)))
-        return {"columns": df.columns, "rows": json.loads(df.write_json())}
+        from .privacy import for_viewer
+        role = role_in(session, user, session.get(Workspace, d.workspace_id))
+        df = for_viewer(df, d.personal_data, d.workspace_id, role)
+        return {"columns": df.columns, "rows": json.loads(df.write_json()),
+                "masked": sorted(c for c in (d.personal_data or {}) if c in df.columns) if role not in ("approver", "admin") else []}
+
+    # ── personal data (DPDP) ───────────────────────────────────────────────
+    @app.put("/api/datasets/{dataset_id}/privacy")
+    def set_privacy(dataset_id: str, body: PrivacyIn, request: Request, user: User = Depends(current_user),
+                    session=Depends(db, scope="function")):
+        d = dataset_row(session, user, dataset_id, "data_scientist")
+        changed = {}
+        for f in ("purpose", "lawful_basis", "retention_days"):
+            v = getattr(body, f)
+            if v is not None:
+                changed[f] = v
+        # every version of the dataset shares its purpose and retention
+        for row in session.scalars(select(Dataset).where(Dataset.workspace_id == d.workspace_id, Dataset.name == d.name)):
+            for f, v in changed.items():
+                setattr(row, f, v)
+        if body.personal_columns is not None:
+            pd = dict(d.personal_data or {})
+            for col, kinds in body.personal_columns.items():
+                if kinds:
+                    pd[col] = {"kinds": sorted(set(kinds)), "share": pd.get(col, {}).get("share", 0.0), "by": "user"}
+                else:
+                    pd.pop(col, None)
+            d.personal_data = pd
+            changed["personal_columns"] = body.personal_columns
+        ws = session.get(Workspace, d.workspace_id)
+        audit(session, user.email or user.subject, "dataset.privacy_set", workspace=ws.name, target=f"{d.name}:v{d.version}",
+              details=changed, ip=request.client.host if request.client else None)
+        return privacy_json(d)
+
+    def privacy_json(d: Dataset) -> dict:
+        from .privacy import overdue
+        return {"id": d.id, "name": d.name, "version": d.version, "personal_data": d.personal_data or {},
+                "purpose": d.purpose, "lawful_basis": d.lawful_basis, "retention_days": d.retention_days,
+                "created_at": d.created_at.isoformat() if d.created_at else None,
+                "retention_overdue": overdue(d.created_at, d.retention_days)}
+
+    @app.post("/api/datasets/{dataset_id}/mask", status_code=201)
+    def mask_dataset(dataset_id: str, request: Request, user: User = Depends(current_user),
+                     session=Depends(db, scope="function")):
+        """A new version with every personal-data column replaced by a salted hash (joins still work)."""
+        from .privacy import mask_frame
+        d = dataset_row(session, user, dataset_id, "data_scientist")
+        if not d.personal_data:
+            raise AuthError(409, "No personal data was found in this dataset")
+        ws = session.get(Workspace, d.workspace_id)
+        out = mask_frame(load_frame(d), d.personal_data, d.workspace_id)
+        nd = save_dataset(session, ws, user, out, d.name, source=f"masked copy of v{d.version}", project_id=d.project_id,
+                          parent=d, transform=[{"op": "mask_personal_data", "columns": sorted(d.personal_data)}])
+        nd.personal_data = {}
+        audit(session, user.email or user.subject, "dataset.masked", workspace=ws.name, target=f"{d.name}:v{nd.version}",
+              details={"from": d.version, "columns": sorted(d.personal_data)}, ip=request.client.host if request.client else None)
+        return privacy_json(nd)
+
+    @app.get("/api/workspaces/{ws_name}/privacy")
+    def privacy_report(ws_name: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
+        """Every dataset holding personal data: what, why (purpose), how long (retention), and what's overdue."""
+        ws = workspace(session, ws_name)
+        authorize(session, user, ws, "viewer")
+        rows = [privacy_json(d) for d in session.scalars(select(Dataset).where(Dataset.workspace_id == ws.id)
+                                                          .order_by(Dataset.name, Dataset.version.desc()))
+                if d.personal_data]
+        return {"datasets": rows, "without_purpose": sorted({r["name"] for r in rows if not r["purpose"]}),
+                "without_retention": sorted({r["name"] for r in rows if not r["retention_days"]}),
+                "retention_overdue": [f"{r['name']}:v{r['version']}" for r in rows if r["retention_overdue"]]}
 
     @app.get("/api/datasets/{dataset_id}/compare/{other_id}")
     def compare_datasets(dataset_id: str, other_id: str, user: User = Depends(current_user), session=Depends(db, scope="function")):

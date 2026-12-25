@@ -236,7 +236,8 @@ def add_lake_routes(app, d):
                      source=body.uri, rows=int(rows or 0), columns=len(info["schema"]), schema=info["schema"], profile=info["profile"],
                      quality=info["quality"], quality_score=info["quality_score"], domain=info["domain"], fingerprint=fp,
                      artifact_uri=body.uri, size_bytes=int(bds.total_bytes), zone=body.zone, format=fmt, external=True,
-                     status="active", environment=body.environment, created_by=user.id)
+                     status="active", environment=body.environment, created_by=user.id,
+                     personal_data=info.get("personal_data") or {})
         session.add(ds)
         session.flush()
         audit(session, user.email or user.subject, "lake.dataset_registered", workspace=ws.name, target=f"{ds.name}:v{ds.version}",

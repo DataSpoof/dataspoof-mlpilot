@@ -256,7 +256,8 @@ def add_studio_routes(app, d):
         found = pool.find(user.id, ws.name, body.key)
         if found:
             return found.to_dict()
-        token = create_token(session, user, f"kernel:{(nb.name if nb else 'console')[:80]}", days=1)
+        token = create_token(session, user, f"kernel:{(nb.name if nb else 'console')[:80]}", days=1,
+                             workspace=ws.name)       # the kernel's token reaches only this workspace
         session.commit()
         th = hash_token(token)
         base = os.environ.get("AC_HUB_INTERNAL_URL") or str(request.base_url).rstrip("/")

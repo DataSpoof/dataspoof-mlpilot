@@ -177,9 +177,19 @@ def test_the_hub_serves_its_deployments(hub):
     # opened in a browser (no token): an explanation, not the Console's "page not found"
     r = c.get("/v1/predict/churn-live")
     assert r.status_code == 401 and "prediction endpoint" in r.json()["detail"]
+    # a browser gets a page that signs in with the Console's token; the page itself says nothing about the model
+    page = c.get("/v1/predict/churn-live", headers={"Accept": "text/html,application/xhtml+xml"})
+    assert page.status_code == 200 and page.headers["content-type"].startswith("text/html")
+    assert "/v1/predict/_page.js" in page.text and "churn" not in page.text.lower().replace("churn-live", "")
+    js = c.get("/v1/predict/_page.js")
+    assert js.status_code == 200 and "javascript" in js.headers["content-type"] and "mlpilot_csrf" in js.text \
+        and "sessionStorage" not in js.text          # signs in with the HttpOnly session cookie, holds no token
     info = c.get("/v1/predict/churn-live", headers=H).json()
     assert info["model"] == "churn" and info["version"] == 1 and info["status"] == "running"
     assert set(info["input_columns"]) >= {"tenure", "amount"} and info["example"]["records"][0].keys() == set(info["input_columns"])
+    ex = info["example"]["records"][0]
+    assert 1 <= ex["tenure"] <= 72 and ex["amount"] > 0 and ex["plan"] in ("a", "b")     # a typical record, not zeros
+    assert c.post("/v1/predict/churn-live", json=info["example"], headers=H).status_code == 200
     rows = churn(5, 9).drop("customer_id", "churn").to_dicts()
     r = c.post("/v1/predict/churn-live", json={"records": rows}, headers=H)
     assert r.status_code == 200, r.text
@@ -198,7 +208,7 @@ def test_the_hub_serves_its_deployments(hub):
     assert c.get("/v1/elsewhere").status_code == 404                     # unknown API paths aren't the Console page
     # the calls are the deployment's telemetry
     d = c.get(f"/api/workspaces/w/console/deployments?selected={dep['id']}", headers=H).json()["selected"]
-    assert d["requests_24h"] == 3 and d["recent_requests"][0]["status"] == 200 and d["recent_requests"][0]["prediction"] in ("0", "1")
+    assert d["requests_24h"] == 4 and d["recent_requests"][0]["status"] == 200 and d["recent_requests"][0]["prediction"] in ("0", "1")
     # paused: 503; resumed: answers again; stopped: 404
     assert c.post(f"/api/deployments/{dep['id']}/action", json={"action": "pause"}, headers=H).status_code == 200
     assert c.post("/v1/predict/churn-live", json={"records": rows}, headers=H).status_code == 503

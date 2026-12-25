@@ -9,11 +9,15 @@ A saved model is a directory:
 * ``preprocess.json`` the fitted cleaning/feature pipeline (plain JSON, as everywhere else).
 
 Loading verifies the checksum before unpickling, which catches a corrupted or swapped model
-file. Unpickling still runs code, so only load models produced by people you trust.
+file, then unpickles with an allowlist (``mlpilot.safe_pickle``) so a booby-trapped file can't run code.
+Pass ``trusted=True`` to ``load_model`` (or set ``AC_TRUST_PICKLES=1``) for models you built yourself that use
+classes outside the allowlist.
 """
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import datetime as _dt
 import hashlib
 import json
@@ -29,6 +33,29 @@ from ..quality.checks import jsonable
 FORMAT = "dataspoof.automl"
 FORMAT_VERSION = 1
 MODEL_FILE, MANIFEST_FILE, PREPROCESS_FILE = "model.joblib", "manifest.json", "preprocess.json"
+_TRUSTED = contextvars.ContextVar("mlpilot_trusted_pickles", default=None)
+
+
+@contextlib.contextmanager
+def trust(trusted: bool | None):
+    """Within the block, load pickles with (False) or without (True) the allowlist; None: the default."""
+    token = _TRUSTED.set(trusted)
+    try:
+        yield
+    finally:
+        _TRUSTED.reset(token)
+
+
+def unpickle(model_path):
+    """Load a joblib file: with the allowlist unless trusted (see ``mlpilot.safe_pickle``)."""
+    from ..safe_pickle import safe_load, trusted_by_default
+    trusted = _TRUSTED.get()
+    if trusted is None:
+        trusted = trusted_by_default()
+    if trusted:
+        import joblib
+        return joblib.load(model_path)
+    return safe_load(model_path)
 
 
 def file_sha256(path) -> str:
@@ -70,8 +97,6 @@ def save_artifact(path, kind: str, model, manifest: dict, preprocess: Pipeline |
 
 def load_artifact(path, kind: str):
     """Return ``(manifest, model, preprocess)`` after verifying the model checksum."""
-    import joblib
-
     path = Path(path)
     manifest = json.loads((path / MANIFEST_FILE).read_text(encoding="utf-8"))
     if manifest.get("format") != FORMAT or manifest.get("kind") != kind:
@@ -87,6 +112,6 @@ def load_artifact(path, kind: str):
     if saved and current and saved != current:
         warnings.warn(f"Model was trained with scikit-learn {saved}; you have {current}. "
                       f"Predictions may differ or loading may fail.", MLPilotWarning, stacklevel=3)
-    model = joblib.load(model_path)
+    model = unpickle(model_path)
     preprocess = Pipeline.load(path / PREPROCESS_FILE) if (path / PREPROCESS_FILE).exists() else None
     return manifest, model, preprocess

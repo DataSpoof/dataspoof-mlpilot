@@ -22,6 +22,11 @@ services:
     environment:
       AC_HUB_DATABASE_URL: postgresql+psycopg://hub:${HUB_DB_PASSWORD:-change-me-in-production}@postgres:5432/hub
       AC_HUB_ARTIFACTS: /data/artifacts
+      # The port below is published on this machine's loopback only, so plain HTTP is accepted from it. To reach
+      # the Hub from other machines put a TLS proxy in front and remove this line.
+      AC_HUB_REQUIRE_HTTPS: "0"
+      # Encryption at rest (recommended): generate with `mlpilot hub new-key`
+      # AC_HUB_ENCRYPTION_KEY: ${HUB_ENCRYPTION_KEY}
       # Single sign-on (optional):
       # AC_OIDC_ISSUER: https://login.microsoftonline.com/<tenant>/v2.0
       # AC_OIDC_AUDIENCE: api://mlpilot-hub

@@ -51,6 +51,15 @@ class DeployIn(BaseModel):
     endpoint: str | None = Field(default=None, max_length=500)
     use_case: str | None = Field(default=None, max_length=150)
     advanced: dict = {}                    # api_security, monitoring, env (secret refs only), network
+    output: OutputPolicy | None = None   # how much each prediction gives away (serving.harden_output)
+
+
+class OutputPolicy(BaseModel):
+    probabilities: str = Field(default="rounded", pattern="^(full|rounded|none)$")
+    decimals: int = Field(default=3, ge=0, le=8)
+
+
+DeployIn.model_rebuild()
 
 
 class ChecksIn(BaseModel):
@@ -341,6 +350,9 @@ def add_deployment_routes(app, d):
     def deploy_model(ws_name: str, body: DeployIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "approver" if body.environment == "production" else "data_scientist")
+        if body.environment == "production":
+            from ..sessions import require_mfa
+            require_mfa(user, "Deploying to production")
         mv = mv_of(session, ws.id, body.model_name, body.version)
         if mv is None:
             raise AuthError(404, f"{body.model_name} v{body.version} not found")

@@ -1,0 +1,29 @@
+# gitleaks configuration: the default rules plus MLPilot's own token formats.
+title = "MLPilot secret scan"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "mlpilot-hub-token"
+description = "MLPilot Hub API token"
+regex = '''\bach_[A-Za-z0-9_\-]{40,}'''
+tags = ["mlpilot", "token"]
+
+[[rules]]
+id = "mlpilot-deployment-key"
+description = "MLPilot deployment key"
+regex = '''\bmlp_[A-Za-z0-9_\-]{40,}'''
+tags = ["mlpilot", "key"]
+
+[allowlist]
+description = "Test fixtures and documentation placeholders"
+paths = [
+  '''node_modules/''',
+  '''mlpilot/hub/web/''',
+]
+regexes = [
+  '''ach_Z{40,}''',
+  '''ach_a{40,}''',
+  '''<token>''',
+]

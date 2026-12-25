@@ -217,3 +217,47 @@ def to_records(df: pl.DataFrame) -> list:
         out.append({k: (None if isinstance(v, float) and v != v else
                         (v.item() if isinstance(v, np.generic) else v)) for k, v in row.items()})
     return out
+
+
+def input_ranges(model) -> dict:
+    """What the model saw in training: numeric fences (from the outlier step) and known categories.
+    ``{"numeric": {column: [low, high]}, "categories": {column: [values]}}``."""
+    prep = getattr(model, "preprocess_", None)
+    numeric: dict = {}
+    cats: dict = {}
+    for step in getattr(prep, "steps", None) or []:
+        name = getattr(step, "label", None) or getattr(step, "name", "")
+        state = getattr(step, "state_", None) or {}
+        if not isinstance(state, dict):
+            continue
+        if name == "clip_outliers":
+            for c, b in (state.get("bounds") or {}).items():
+                if isinstance(b, (list, tuple)) and len(b) == 2:
+                    numeric.setdefault(c, [float(b[0]), float(b[1])])
+        elif name in ("encode_categorical", "group_rare_categories"):
+            for c, vals in (state.get("categories") or state.get("keep") or {}).items():
+                cats.setdefault(c, set()).update(str(v) for v in vals)
+    return {"numeric": numeric, "categories": {c: sorted(v) for c, v in cats.items()}}
+
+
+def unusual_inputs(records: list, ranges: dict, *, limit: int = 100) -> list:
+    """Values outside what the model was trained on: numbers beyond the training fences and unseen categories.
+    The model still scores them, but such predictions deserve less trust (and a stream of them can be a probe)."""
+    out: list = []
+    numeric, cats = ranges.get("numeric") or {}, ranges.get("categories") or {}
+    for i, r in enumerate(records):
+        if not isinstance(r, dict):
+            continue
+        for c, (lo, hi) in numeric.items():
+            v = r.get(c)
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                continue
+            if v < lo or v > hi:
+                out.append({"record": i, "column": c, "value": v, "reason": f"outside the training range {lo:g} to {hi:g}"})
+        for c, known in cats.items():
+            v = r.get(c)
+            if v is not None and str(v) not in known and str(v).strip() != "":
+                out.append({"record": i, "column": c, "value": v, "reason": "a category the model never saw in training"})
+        if len(out) >= limit:
+            break
+    return out[:limit]

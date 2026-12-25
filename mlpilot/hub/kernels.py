@@ -100,6 +100,22 @@ def _clean(data: dict) -> dict:
     return out
 
 
+def _redacted(content: dict, secrets: tuple) -> dict:
+    """Notebook output with secrets (tokens, keys, passwords) replaced by [redacted]."""
+    from ..redact import redact
+    out = dict(content)
+    if "text" in out:
+        out["text"] = redact(out["text"], secrets)
+    if "evalue" in out:
+        out["evalue"] = redact(out["evalue"], secrets)
+    if "traceback" in out:
+        out["traceback"] = [redact(x, secrets) for x in out.get("traceback") or []]
+    if isinstance(out.get("data"), dict):
+        out["data"] = {k: redact(v, secrets) if isinstance(v, str) and k.startswith("text/") else v
+                       for k, v in out["data"].items()}
+    return out
+
+
 def _bwrap_manager():
     from jupyter_client import KernelManager
 
@@ -108,9 +124,22 @@ def _bwrap_manager():
         sandbox_cwd = None
 
         def format_kernel_cmd(self, extra_arguments=None):
-            from .sandbox import bwrap_argv
-            return bwrap_argv(super().format_kernel_cmd(extra_arguments), self.sandbox_cwd)
+            from .sandbox import bwrap_argv, limited_argv
+            return bwrap_argv(limited_argv(super().format_kernel_cmd(extra_arguments)), self.sandbox_cwd)
     return BwrapKernelManager
+
+
+def _limited_manager():
+    from jupyter_client import KernelManager
+
+    class LimitedKernelManager(KernelManager):
+        """Starts the kernel with operating-system resource limits (see :mod:`mlpilot.hub.sandbox`)."""
+        sandbox_cwd = None
+
+        def format_kernel_cmd(self, extra_arguments=None):
+            from .sandbox import limited_argv
+            return limited_argv(super().format_kernel_cmd(extra_arguments))
+    return LimitedKernelManager
 
 
 class _LazyBwrap:
@@ -129,6 +158,9 @@ class KernelSession:
         self.owner_id, self.workspace, self.key = owner_id, workspace, key
         self.on_close = on_close
         self.closed = False
+        # values the kernel holds that must never show up in its output (its Hub token, for one)
+        self._secrets = tuple(str(v) for k, v in env.items()
+                              if any(w in k.upper() for w in ("TOKEN", "SECRET", "PASSWORD", "KEY")) and v)
         self.started_at = self.last_used = time.time()
         self.executions: dict[str, Execution] = {}
         self._queue: queue.Queue = queue.Queue()
@@ -139,10 +171,12 @@ class KernelSession:
         cwd = cwd.resolve()
         self.cwd = cwd
         self.sandbox = sandbox.mode()
+        sandbox.check_isolation(self.sandbox)
+        self.cell_seconds = sandbox.limits()["cell_seconds"]
         name = "mlpilot-python-sandboxed" if self.sandbox == "bwrap" else "mlpilot-python"
         ksm = KernelSpecManager(kernel_dirs=[str(_spec_dir(name))])
-        self.km = (_BwrapKernelManager if self.sandbox == "bwrap" else KernelManager)(
-            kernel_name=name, kernel_spec_manager=ksm)
+        manager = _BwrapKernelManager if self.sandbox == "bwrap" else KernelManager if os.name == "nt" else _limited_manager()
+        self.km = manager(kernel_name=name, kernel_spec_manager=ksm)
         self.km.sandbox_cwd = cwd
         self.km.connection_file = str(cwd / f".kernel-{self.id[:12]}.json")     # inside the kernel's own folder
         if os.name != "nt":                       # Unix sockets in the working directory, not loopback TCP
@@ -204,7 +238,19 @@ class KernelSession:
     def _run(self, ex: Execution, silent: bool = False):
         ex.status, ex.started = "running", time.time()
         msg_id = self.kc.execute(ex.code, silent=silent, store_history=not silent, allow_stdin=False)
+        limit = getattr(self, "cell_seconds", 0) or 0
+        interrupted_at = None
         while not self.closed:
+            if limit and not silent and interrupted_at is None and time.time() - ex.started > limit:
+                interrupted_at = time.time()
+                ex.outputs.append({"output_type": "error", "ename": "TimeLimit",
+                                   "evalue": f"Stopped: a cell may run for {limit:g} s on this Hub (AC_HUB_KERNEL_CELL_SECONDS)",
+                                   "traceback": []})
+                self.km.interrupt_kernel()
+            if interrupted_at is not None and time.time() - interrupted_at > 10:
+                self.km.restart_kernel(now=True)         # it ignored the interrupt
+                ex.status = "error"
+                return
             try:
                 msg = self.kc.get_iopub_msg(timeout=0.5)
             except queue.Empty:
@@ -216,6 +262,7 @@ class KernelSession:
             t, c = msg["msg_type"], msg["content"]
             if t == "status" and c.get("execution_state") == "idle":
                 break
+            c = _redacted(c, self._secrets)
             if t == "execute_input":
                 ex.execution_count = c.get("execution_count")
             elif t == "stream":

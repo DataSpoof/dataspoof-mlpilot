@@ -2,12 +2,21 @@
 (``s3://bucket/prefix`` with s3fs, ``gs://`` with gcsfs, ``az://`` / ``abfs://`` with adlfs).
 
 Artifacts are stored as immutable ``.tar.gz`` blobs keyed by workspace / model / version, each
-with its SHA-256 recorded in the database and re-checked on download."""
+with its SHA-256 recorded in the database and re-checked on download.
+
+Encryption at rest: set ``AC_HUB_ENCRYPTION_KEY`` (or a secret reference to it) and every artifact and dataset
+is written encrypted with AES-256-GCM, so a copied disk, backup or bucket reveals nothing. Generate a key with
+``mlpilot hub new-key``. To rotate, put the new key first and keep the old ones after it, comma-separated:
+new blobs use the first key, old ones still open. Blobs written before encryption was turned on are read as
+they are."""
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
+import os
+import secrets
 import tarfile
 from pathlib import Path, PurePosixPath
 
@@ -47,10 +56,64 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+MAGIC = b"MLPENC1\x00"
+
+
+def new_key() -> str:
+    """A fresh 256-bit key, base64url-encoded, for ``AC_HUB_ENCRYPTION_KEY``."""
+    return base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip("=")
+
+
+class Encryptor:
+    """AES-256-GCM with key ids, so keys can be rotated: ``Encryptor("newkey,oldkey")``."""
+
+    def __init__(self, spec: str):
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        self.keys: dict = {}
+        self.first = None
+        for part in (p.strip() for p in spec.split(",") if p.strip()):
+            try:
+                raw = base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))
+            except Exception:  # noqa: BLE001
+                raw = b""
+            if len(raw) != 32:
+                raise ValueError("AC_HUB_ENCRYPTION_KEY must be 32 random bytes, base64url-encoded "
+                                 "(make one with `mlpilot hub new-key`)")
+            kid = hashlib.sha256(raw).digest()[:8]
+            self.keys[kid] = AESGCM(raw)
+            self.first = self.first or kid
+        if not self.keys:
+            raise ValueError("AC_HUB_ENCRYPTION_KEY is empty")
+
+    def seal(self, blob: bytes) -> bytes:
+        nonce = secrets.token_bytes(12)
+        return MAGIC + self.first + nonce + self.keys[self.first].encrypt(nonce, blob, MAGIC + self.first)
+
+    def open(self, data: bytes) -> bytes:
+        if not data.startswith(MAGIC):
+            return data                                   # written before encryption was turned on
+        kid, nonce, body = data[8:16], data[16:28], data[28:]
+        aes = self.keys.get(kid)
+        if aes is None:
+            raise ValueError("This artifact was encrypted with a key that isn't in AC_HUB_ENCRYPTION_KEY")
+        from cryptography.exceptions import InvalidTag
+        try:
+            return aes.decrypt(nonce, body, MAGIC + kid)
+        except InvalidTag:
+            raise ValueError("This artifact failed its integrity check: it was modified or corrupted") from None
+
+    @classmethod
+    def from_env(cls):
+        from ..secretstore import resolve
+        spec = resolve(os.environ.get("AC_HUB_ENCRYPTION_KEY"))
+        return cls(spec) if spec else None
+
+
 class ArtifactStore:
     """``ArtifactStore("/var/lib/hub/artifacts")`` or ``ArtifactStore("s3://ml-artifacts/hub")``."""
 
-    def __init__(self, root: str):
+    def __init__(self, root: str, *, encryptor: "Encryptor | None | bool" = True):
+        self.crypto = Encryptor.from_env() if encryptor is True else (encryptor or None)
         self.root = str(root).rstrip("/")
         self.remote = "://" in self.root and not self.root.startswith("file://")
         if self.remote:
@@ -72,6 +135,8 @@ class ArtifactStore:
 
     def put(self, blob: bytes, *parts) -> str:
         key = self._key(*parts)
+        if self.crypto is not None:
+            blob = self.crypto.seal(blob)
         if self.fs is not None:
             path = f"{self.base}/{key}"
             if self.fs.exists(path):
@@ -104,6 +169,14 @@ class ArtifactStore:
         resolved.unlink(missing_ok=True)
 
     def get(self, uri: str) -> bytes:
+        data = self._read(uri)
+        if data.startswith(MAGIC):
+            if self.crypto is None:
+                raise ValueError("This artifact is encrypted: set AC_HUB_ENCRYPTION_KEY to read it")
+            return self.crypto.open(data)
+        return data
+
+    def _read(self, uri: str) -> bytes:
         if self.fs is not None:
             if not uri.startswith(self.root + "/"):
                 raise ValueError("Artifact is outside this store")

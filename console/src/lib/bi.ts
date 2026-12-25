@@ -115,7 +115,7 @@ export const biPath = (ws: string, rest: string) => wsPath(ws, `/autobi${rest}`)
 
 /** Download an export (the token goes in the header, never the URL). */
 export async function download(path: string, fallbackName: string) {
-  const res = await fetch(path, { headers: { Authorization: `Bearer ${auth.token}` } });
+  const res = await fetch(path, { headers: auth.headers() });
   if (!res.ok) {
     let msg = res.statusText;
     try { msg = (await res.json()).detail || msg; } catch { /* not json */ }

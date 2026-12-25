@@ -10,8 +10,12 @@ COPY . .
 RUN pip wheel --no-cache-dir --wheel-dir /wheels ".[server]"
 
 FROM python:3.12-slim
+# The container is meant to sit behind a TLS proxy or ingress, whose X-Forwarded-For / -Proto headers it trusts
+# (AC_HUB_FORWARDED_ALLOW_IPS; narrow it to the proxy's address where you can). Don't publish port 8080 to the
+# network directly: the Hub refuses plain-HTTP requests from other machines (AC_HUB_REQUIRE_HTTPS=auto).
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 AC_OFFLINE=1 \
-    AC_HUB_ARTIFACTS=/data/artifacts AC_HUB_DATABASE_URL=sqlite:////data/hub.db
+    AC_HUB_ARTIFACTS=/data/artifacts AC_HUB_DATABASE_URL=sqlite:////data/hub.db \
+    AC_HUB_FORWARDED_ALLOW_IPS=*
 COPY --from=build /wheels /wheels
 RUN pip install --no-cache-dir --no-index --find-links=/wheels /wheels/*.whl && rm -rf /wheels \
     && useradd --create-home --uid 10001 hub && mkdir -p /data && chown hub:hub /data

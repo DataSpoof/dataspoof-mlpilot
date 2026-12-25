@@ -1,0 +1,21 @@
+# What a production Hub installs; CI resolves this to exact versions with hashes (pip-compile
+# --generate-hashes) and audits the result. Install a lock with `pip install --require-hashes -r hub.lock`.
+polars>=1.23
+pandas>=2.2
+numpy>=2.0
+pyarrow>=19.0
+scikit-learn>=1.5
+rapidfuzz>=3.0
+phonenumbers>=8.13
+email-validator>=2.0
+python-dateutil>=2.9
+pyyaml>=6.0
+fastapi>=0.110
+uvicorn[standard]>=0.29
+sqlalchemy>=2.0
+pyjwt[crypto]>=2.8
+cryptography>=42
+python-multipart>=0.0.9
+fsspec>=2024.2
+psycopg[binary]>=3.1
+joblib>=1.3
