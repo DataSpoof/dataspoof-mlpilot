@@ -1,0 +1,47 @@
+# A private LLM for MLPilot, on your own server. Prompts and data never leave it.
+#
+#   GPU server (recommended):  docker compose --profile gpu up -d        -> vLLM on :8000
+#   no GPU (small model, slow): docker compose --profile cpu up -d       -> Ollama on :11434
+#
+# Then on the Hub:  AC_LLM_URL=http://<this server>:8000/v1   (Ollama: http://<this server>:11434/v1)
+#                   AC_LLM_MODEL=<the served model name>     AC_LLM_REQUIRE_PRIVATE=1
+# Keep the port on your private network only.
+services:
+  vllm:
+    profiles: ["gpu"]
+    image: vllm/vllm-openai:${VLLM_VERSION:-latest}
+    restart: unless-stopped
+    ipc: host
+    ports: ["${LLM_BIND:-127.0.0.1}:8000:8000"]
+    environment:
+      HF_TOKEN: ${HF_TOKEN:-}            # only for gated models
+    volumes: ["hf-cache:/root/.cache/huggingface"]
+    command: >
+      --model ${LLM_MODEL:-Qwen/Qwen2.5-7B-Instruct-AWQ}
+      --served-model-name ${LLM_NAME:-mlpilot-llm}
+      --max-model-len ${LLM_MAX_LEN:-8192}
+      --gpu-memory-utilization ${LLM_GPU_UTIL:-0.90}
+      --enable-prefix-caching
+      ${LLM_API_KEY:+--api-key ${LLM_API_KEY}}
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: all, capabilities: [gpu]}]
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/health')\""]
+      interval: 30s
+      timeout: 5s
+      start_period: 600s                  # the first start downloads the model
+      retries: 5
+
+  ollama:
+    profiles: ["cpu"]
+    image: ollama/ollama:${OLLAMA_VERSION:-latest}
+    restart: unless-stopped
+    ports: ["${LLM_BIND:-127.0.0.1}:11434:11434"]
+    volumes: ["ollama:/root/.ollama"]
+    # after it starts: docker compose exec ollama ollama pull qwen2.5:3b
+
+volumes:
+  hf-cache: {}
+  ollama: {}

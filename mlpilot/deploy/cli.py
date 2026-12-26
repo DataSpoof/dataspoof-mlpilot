@@ -176,6 +176,14 @@ def main(argv=None):
     lsh = lsub.add_parser("show", help="verify a licence file and show what it covers")
     lsh.add_argument("file")
 
+    be = sub.add_parser("bench", help="compare benchmark results (exits 1 on a regression, for CI)")
+    bsub = be.add_subparsers(dest="bench_cmd", required=True)
+    bc = bsub.add_parser("compare", help="compare a baseline and a current benchmark file (mlpilot.mci.bench)")
+    bc.add_argument("baseline")
+    bc.add_argument("current")
+    bc.add_argument("--tolerance", type=float, default=0.10, help="slower by more than this share is a regression")
+    bc.add_argument("--noise-floor-ms", type=float, default=0.5)
+
     _pipeline_parsers(sub)
     _engine_parsers(sub)
     from ..zerogpu.cli import add_parser as _zerogpu_parser
@@ -208,6 +216,12 @@ def main(argv=None):
         if args.out:
             rep.save(args.out)
         return 0 if rep.passed else 1
+    if args.cmd == "bench":
+        from ..mci import bench as _bench
+        rep = _bench.compare(_bench.load(args.baseline), _bench.load(args.current), tolerance=args.tolerance,
+                             noise_floor_ms=args.noise_floor_ms)
+        print(_bench.format_report(rep))
+        return 0 if rep["ok"] else 1
     if args.cmd == "license":
         import pathlib
 

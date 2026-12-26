@@ -296,7 +296,8 @@ def quantize_model(model, data, *, modes=("int8", "fp16"), out=None, metric: str
         raise ValueError(f"data must contain the target column {target!r} to measure the quantized models")
 
     fp32 = _to_onnx(model, out_dir / "model.onnx", None)
-    feeds = onnx_inputs(model, df)
+    import onnx
+    feeds = onnx_inputs(model, df, [i.name for i in onnx.load(str(fp32)).graph.input])
     native = np.asarray(model.model_.predict(model._features(df)))
     if classify:
         index = {c: i for i, c in enumerate(model.classes_)}

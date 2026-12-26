@@ -223,6 +223,8 @@ def add_enterprise_routes(app, d) -> None:
     add_scim_routes(app, d)
     from .powerbi import add_powerbi_routes
     add_powerbi_routes(app, d)
+    from .performance_api import add_performance_routes
+    add_performance_routes(app, d)
 
     # daily usage snapshot with the scheduler's other due work
     # ── ready-made solutions ────────────────────────────────────────────────

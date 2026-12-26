@@ -169,21 +169,35 @@ def _to_onnx(model, path: Path, sample):
     return path
 
 
-def onnx_inputs(model, df) -> dict:
-    """Feed dict for ONNX Runtime from raw rows (applies the model's preprocessing)."""
-    X = model._features(df)
+def onnx_feeds(model, X, input_names=None) -> dict:
+    """Feed dict for ONNX Runtime from the model's prepared features ``X``. The converter renames inputs whose
+    column names aren't identifiers ("Self-employed" becomes "Self_employed") but keeps their order, so pass the
+    session's own input names (``[i.name for i in sess.get_inputs()]``) and columns are matched by position."""
+    kinds = list(model.feature_kinds_.items())
+    names = list(input_names) if input_names is not None else [c for c, _ in kinds]
+    if len(names) != len(kinds):
+        raise ValueError(f"the ONNX model has {len(names)} inputs but the model has {len(kinds)} features")
     feeds = {}
-    for c, k in model.feature_kinds_.items():
+    for name, (c, k) in zip(names, kinds):
         col = X[c].to_numpy()
-        feeds[c] = (col.astype(np.float32) if k == "num" else col.astype(str)).reshape(-1, 1)
+        feeds[name] = (col.astype(np.float32) if k == "num" else col.astype(str)).reshape(-1, 1)
     return feeds
+
+
+def onnx_inputs(model, df, input_names=None) -> dict:
+    """Feed dict for ONNX Runtime from raw rows (applies the model's preprocessing); see ``onnx_feeds``."""
+    return onnx_feeds(model, model._features(df), input_names)
+
+
+def _input_names(sess) -> list[str]:
+    return [i.name for i in sess.get_inputs()]
 
 
 def _onnx_agreement(model, path: Path, sample) -> float:
     """Share of ``sample`` rows where the ONNX model predicts what the original model predicts."""
     import onnxruntime as ort
     sess = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
-    got = np.asarray(sess.run(None, onnx_inputs(model, sample))[0]).ravel()
+    got = np.asarray(sess.run(None, onnx_inputs(model, sample, _input_names(sess)))[0]).ravel()
     expected = np.asarray(model.model_.predict(model._features(sample)))
     if model.classes_ is not None:
         return float(np.mean(got.astype(int) == expected.astype(int)))
@@ -198,7 +212,7 @@ def _verify_onnx(model, path: Path, sample):
     except ImportError:
         return
     sess = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
-    out = sess.run(None, onnx_inputs(model, sample))
+    out = sess.run(None, onnx_inputs(model, sample, _input_names(sess)))
     expected = model.model_.predict(model._features(sample))
     got = np.asarray(out[0]).ravel()
     if model.classes_ is not None:

@@ -34,7 +34,8 @@ const NAV: Item[] = [
     { label: "A/B Testing", to: "/deployments/ab-testing" }, { label: "Batch Jobs", to: "/deployments/batch-jobs" }] },
   { label: "Monitoring", icon: Gauge, children: [
     { label: "Model Monitoring", to: "/monitoring/models" }, { label: "Data Monitoring", to: "/monitoring/data" },
-    { label: "Drift Detection", to: "/monitoring/drift" }, { label: "Alerts & Incidents", to: "/monitoring/incidents" }] },
+    { label: "Drift Detection", to: "/monitoring/drift" }, { label: "Alerts & Incidents", to: "/monitoring/incidents" },
+    { label: "Performance & Reliability", to: "/performance" }] },
   { label: "Data Lake", to: "/data-lake", icon: Warehouse },
   { label: "Compute", icon: Cpu, children: [
     { label: "Compute Overview", to: "/compute" }, { label: "ZeroGPU (larger than RAM)", to: "/compute/zerogpu" }, { label: "Clusters", to: "/compute/clusters" }, { label: "Jobs", to: "/compute/jobs" },

@@ -11,6 +11,7 @@ import Compute from "./pages/Compute";
 import Goals from "./pages/Goals";
 import QuickStart from "./pages/QuickStart";
 import Solutions from "./pages/Solutions";
+import Performance from "./pages/Performance";
 import ZeroGPU from "./pages/ZeroGPU";
 import DataLake from "./pages/DataLake";
 import Incidents from "./pages/Incidents";
@@ -118,6 +119,7 @@ export default function App() {
           <Route path="/goals" element={<Goals />} />
           <Route path="/start" element={<QuickStart />} />
           <Route path="/solutions" element={<Solutions />} />
+          <Route path="/performance" element={<Performance />} />
           <Route path="/compute/zerogpu" element={<ZeroGPU />} />
           <Route path="/automl" element={<AutoML />} />
           <Route path="/models" element={<Models />} />

@@ -5,6 +5,25 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
 
 ## [Unreleased]
 
+### Performance and reliability ([guide](https://dataspoof.github.io/dataspoof-mlpilot/guide/performance/))
+- **Performance Doctor.** It times a deployed model stage by stage (JSON to table, preprocessing, model) at several batch sizes, names the bottleneck and recommends fixes, each with its evidence. **Approve & apply** makes the change, audits it and measures again.
+  - **Fast scoring**: ONNX Runtime, switched on only when the answers match the original model and it is at least 15% faster. It falls back to the original model by itself.
+  - **Smaller column types**: a dataset is saved as a new version in smaller types, with values unchanged.
+  - A new model version that is slower than the previous one is flagged.
+- **Benchmarks in CI.** `mlpilot bench compare` fails when something got slower, ignoring timer noise.
+- **SLOs and error budgets** per endpoint: availability and latency targets, error budget left, and burn rates over 5 minutes to 6 hours.
+  - Alerts are raised for fast burn and for a used-up budget.
+  - Each endpoint shows how many servers it needs, when growth will need one more, cost per 1,000 requests (`AC_HUB_SERVER_COST_PER_HOUR`), and hours with unusual latency.
+- **GPUs.**
+  - The page shows each GPU's utilisation, memory, temperature and processes (`nvidia-smi`), and the GPUs of each worker.
+  - It flags GPUs that are idle or saturated.
+  - A per-workspace GPU quota refuses training jobs that would go over it.
+- **Private LLM.** AutoBI and the Doctor's explanations can use your own OpenAI-compatible server (`AC_LLM_URL`).
+  - `deploy/llm/` has a vLLM (GPU) and Ollama (CPU) kit.
+  - Admins can benchmark it (time to first token, tokens per second, prefix caching) and try prompts.
+- **AutoPilot runs survive a restart.** An interrupted run resumes from its last finished step, at most twice. With several servers, a run whose server stops sending heartbeats is taken over by another.
+- **Fixed:** the data-quality check crashed on narrow integer columns (Int8) when it looked for placeholder values like -999.
+
 ### Enterprise: run MLPilot as a production system ([guide](https://dataspoof.github.io/dataspoof-mlpilot/enterprise/))
 - **Install.**
   - `deploy/install/install.sh` installs everything with one command: Postgres, the Hub, HTTPS through Caddy, and a nightly backup. It writes new secrets and creates the first admin without printing the token.

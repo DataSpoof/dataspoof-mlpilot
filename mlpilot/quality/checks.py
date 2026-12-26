@@ -248,7 +248,10 @@ def check_quality(df, *, weights: dict | None = None) -> QualityReport:
         if s.len() < 10 or s.n_unique() <= 3:
             continue
         found = []
+        lo, hi = s.min(), s.max()
         for v in NUMERIC_SENTINELS:
+            if v < lo or v > hi:              # outside the column's range (and maybe its type: Int8 can't hold -999)
+                continue
             cnt = int((s == v).sum())
             if cnt < max(2, 0.01 * s.len()):
                 continue

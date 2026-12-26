@@ -195,6 +195,9 @@ def add_worker_routes(app, d):
         cl = session.get(ComputeCluster, body.cluster_id) if body.cluster_id else None
         if body.cluster_id and (cl is None or cl.workspace_id != ws.id):
             raise AuthError(404, "Cluster not found")
+        if cl is not None and cl.gpus and str(spec.resources.device).lower() != "cpu":
+            from ..gpus import check_gpu_quota
+            check_gpu_quota(session, ws, min(cl.gpus, max(0, spec.resources.gpus) * max(1, spec.resources.nodes)))
         return start_training(session, ws, user, ds, spec, cl, name=body.name, experiment=body.experiment, register_as=body.register_as,
                               description=body.description, base_url=base_of(request), target=body.target)
 

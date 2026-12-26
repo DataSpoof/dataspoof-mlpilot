@@ -17,6 +17,7 @@ import io
 import json
 import os
 import threading
+import time
 import traceback
 from pathlib import Path
 from types import SimpleNamespace
@@ -145,13 +146,18 @@ from ..core.numbers import CURRENCY as _CURRENCY, GAP_MARKERS as _GAP_MARKERS  #
 
 
 def _claim(run_dir: str) -> None:
-    """Record which process runs this AutoPilot run (see ``_owner_alive``)."""
+    """Record which process runs this AutoPilot run, with a heartbeat time (see ``_owner_alive``)."""
     import socket
     try:
         Path(run_dir).mkdir(parents=True, exist_ok=True)
-        (Path(run_dir) / "owner.json").write_text(json.dumps({"pid": os.getpid(), "host": socket.gethostname()}))
+        (Path(run_dir) / "owner.json").write_text(json.dumps({"pid": os.getpid(), "host": socket.gethostname(),
+                                                              "heartbeat": time.time()}))
     except OSError:
         pass
+
+
+def _stale_seconds() -> float:
+    return float(os.environ.get("AC_HUB_RUN_STALE_SECONDS", "180"))
 
 
 def _owner_alive(run_dir: str) -> bool:
@@ -166,7 +172,9 @@ def _owner_alive(run_dir: str) -> bool:
     except (OSError, ValueError):
         return True
     if o.get("host") != socket.gethostname():
-        return True
+        # another server: alive while its heartbeat is fresh (runs on shared storage can move between servers)
+        hb = o.get("heartbeat")
+        return hb is None or time.time() - float(hb) < _stale_seconds()
     pid = int(o.get("pid") or 0)
     if pid == os.getpid():
         return False                                         # this process just started: its threads are new
@@ -1012,6 +1020,12 @@ def add_platform_routes(app, deps: SimpleNamespace):
             data = load_frame(ds) if ds else None
             run_dir = r.run_dir
         _claim(run_dir)
+        done = threading.Event()
+
+        def beat():                                   # keep the claim fresh so other servers know this run is alive
+            while not done.wait(max(5.0, _stale_seconds() / 6)):
+                _claim(run_dir)
+        threading.Thread(target=beat, daemon=True, name=f"autopilot-beat-{run_id[:8]}").start()
         try:
             with _thread_cap(run_threads()):
                 res = orc_resume(run_dir, data=data, requested_by=requester) if resume else \
@@ -1019,33 +1033,63 @@ def add_platform_routes(app, deps: SimpleNamespace):
             _sync(run_id, res)
         except Exception as exc:                      # an engine crash must not leave the run "running"
             _sync(run_id, error=f"{type(exc).__name__}: {exc}\n{traceback.format_exc()[-2000:]}")
+        finally:
+            done.set()
 
     def _recover_interrupted():
-        """At start-up: a run left "running" or "queued" whose owning process is gone (the Hub stopped, crashed or
-        was redeployed mid-run) is marked failed with the reason, instead of spinning in the Console forever."""
+        """A run left "running" or "queued" whose owning process is gone (the Hub stopped, crashed or was redeployed
+        mid-run, or another server stopped sending heartbeats) is resumed from its last finished step: the steps
+        that completed are reused, so an overnight run loses only the step it was in. After
+        ``AC_HUB_AUTOPILOT_MAX_RESUMES`` (2) resumes, or with ``AC_HUB_AUTOPILOT_RESUME=0``, it is marked failed
+        with the reason instead. Runs at start-up and with the scheduler's due work."""
+        from .cluster import acquire_lease
+        resume_on = os.environ.get("AC_HUB_AUTOPILOT_RESUME", "1") != "0"
+        max_resumes = int(os.environ.get("AC_HUB_AUTOPILOT_MAX_RESUMES", "2"))
+        to_start: list[tuple[str, bool]] = []
         with Session() as s:
             for r in s.scalars(select(AutopilotRun).where(AutopilotRun.status.in_(("running", "queued")))):
                 if _owner_alive(r.run_dir):
                     continue
+                # several servers may notice at once: only the one that takes the lease acts
+                if not acquire_lease(Session, f"autopilot-recover:{r.id}", ttl=max(60.0, _stale_seconds())):
+                    continue
                 step = None
+                started = False
                 try:
                     from ..orchestration import status as run_status
                     st = run_status(r.run_dir)
+                    started = True
                     step = next((k for k, v in st.steps.items() if v.get("status") == "running"), None)
                 except Exception:  # noqa: BLE001 - no state yet: the run never started
                     pass
+                marker = Path(r.run_dir) / "resumes.json"
+                try:
+                    resumes = json.loads(marker.read_text(encoding="utf-8")) if marker.exists() else []
+                except (OSError, ValueError):
+                    resumes = []
+                ws = s.get(Workspace, r.workspace_id)
+                if resume_on and len(resumes) < max_resumes:
+                    resumes.append({"at": utcnow().isoformat(timespec="seconds"), "step": step})
+                    try:
+                        Path(r.run_dir).mkdir(parents=True, exist_ok=True)
+                        marker.write_text(json.dumps(resumes), encoding="utf-8")
+                        _claim(r.run_dir)                     # this server owns it now
+                    except OSError:
+                        pass
+                    r.status, r.updated_at = "queued", utcnow()
+                    r.error = None
+                    audit(s, "hub", "autopilot.resumed", workspace=ws.name if ws else None, target=r.id,
+                          details={"step": step, "attempt": len(resumes), "from_step": step if started else None})
+                    to_start.append((r.id, started))
+                    continue
                 r.status, r.updated_at = "failed", utcnow()
                 r.error = ("Interrupted: the Hub stopped while this run was in progress"
                            + (f" (at step '{step}')" if step else "") + ". Start it again, or use Reproduce.")
-                ws = s.get(Workspace, r.workspace_id)
                 audit(s, "hub", "autopilot.interrupted", workspace=ws.name if ws else None, target=r.id,
-                      details={"step": step})
+                      details={"step": step, "resumes": len(resumes)})
             s.commit()
-
-    try:
-        _recover_interrupted()
-    except Exception:  # noqa: BLE001 - recovery must never stop the Hub from starting (e.g. tables not created yet)
-        __import__("logging").getLogger("mlpilot.hub").warning("couldn't check for interrupted AutoPilot runs", exc_info=True)
+        for run_id, started in to_start:
+            _start(run_id, resume=started)
 
     def _start(run_id: str, *, resume: bool = False):
         if os.environ.get("AC_HUB_AUTOPILOT_SYNC") == "1":       # tests / single-shot servers
@@ -1053,6 +1097,17 @@ def add_platform_routes(app, deps: SimpleNamespace):
             return
         threading.Thread(target=_execute, args=(run_id,), kwargs={"resume": resume}, daemon=True,
                          name=f"autopilot-{run_id[:8]}").start()
+
+    if not hasattr(deps, "tick_hooks"):
+        deps.tick_hooks = []
+    deps.tick_hooks.append(_recover_interrupted)        # also catch runs whose server died while the others ran on
+    deps.recover_autopilot = _recover_interrupted
+
+    try:
+        _recover_interrupted()
+    except Exception:  # noqa: BLE001 - recovery must never stop the Hub from starting (e.g. tables not created yet)
+        __import__("logging").getLogger("mlpilot.hub").warning("couldn't check for interrupted AutoPilot runs", exc_info=True)
+
 
     @app.post("/api/workspaces/{ws_name}/autopilot/plan")
     def autopilot_plan(ws_name: str, body: PlanIn, user: User = Depends(current_user), session=Depends(db, scope="function")):

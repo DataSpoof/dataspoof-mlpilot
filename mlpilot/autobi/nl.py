@@ -124,6 +124,8 @@ def llm_enabled() -> bool:
     flag = os.environ.get("AC_AUTOBI_LLM")
     if flag is not None:
         return flag == "1"
+    if os.environ.get("AC_LLM_URL"):          # a private LLM on the company's own server: works offline too
+        return True
     if os.environ.get("AC_OFFLINE") == "1":
         return False
     return bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"))
@@ -749,12 +751,19 @@ def _from_llm(out: dict, model: SemanticModel) -> dict:
 
 
 def parse_llm(question: str, model: SemanticModel, df=None, *, client=None, llm_model: str = DEFAULT_MODEL) -> tuple:
-    """Ask Claude for a chart spec. Returns ``(chart, source, explanation)``; raises on any failure."""
+    """Ask Claude (or the private LLM when ``AC_LLM_URL`` is set) for a chart spec. Returns ``(chart, source,
+    explanation)``; raises on any failure."""
+    ctx = schema_context(model, df)
+    prompt = ("<schema>\n" + json.dumps(ctx, default=str) + "\n</schema>\n\n<question>\n" + question[:500] + "\n</question>")
+    if client is None and os.environ.get("AC_LLM_URL"):
+        from .. import llm as private_llm
+        out = private_llm.complete_json(_SYSTEM, prompt, _SCHEMA)
+        chart = _from_llm(out, model)
+        chart["intent"] = out["intent"]
+        return chart, f"llm:private:{private_llm.settings()['model'] or 'default'}", out.get("explanation", "")
     if client is None:
         import anthropic
         client = anthropic.Anthropic()
-    ctx = schema_context(model, df)
-    prompt = ("<schema>\n" + json.dumps(ctx, default=str) + "\n</schema>\n\n<question>\n" + question[:500] + "\n</question>")
     response = client.beta.messages.create(
         model=llm_model, max_tokens=4000, system=_SYSTEM, messages=[{"role": "user", "content": prompt}],
         output_config={"effort": "low", "format": {"type": "json_schema", "schema": _SCHEMA}},

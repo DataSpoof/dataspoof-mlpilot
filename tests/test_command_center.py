@@ -368,8 +368,10 @@ def test_training_runs_cap_their_threads(monkeypatch):
 
 def test_run_interrupted_by_a_hub_restart_is_marked_failed(tmp_path, monkeypatch):
     """A run that was in progress when the Hub stopped doesn't spin as "running" forever after a restart (found in
-    an end-to-end test); a run whose owner process is still alive (another Hub worker) is left alone."""
+    an end-to-end test); a run whose owner process is still alive (another Hub worker) is left alone. With resuming
+    switched off (it is on by default: see test_performance), the interrupted run is marked failed."""
     import os
+    monkeypatch.setenv("AC_HUB_AUTOPILOT_RESUME", "0")
     from mlpilot.hub.db import AutopilotRun, Workspace
     monkeypatch.setenv("AC_HUB_RUNS", str(tmp_path / "runs"))
     url = f"sqlite:///{tmp_path / 'hub.db'}"

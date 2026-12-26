@@ -67,6 +67,7 @@ SERVED = ("active", "canary", "shadow", "paused")
 class _Loaded:
     def __init__(self, model, meta, scorer, folder):
         self.model, self.meta, self.scorer, self.folder = model, meta, scorer, folder
+        self.fast: dict = {}                       # ONNX artifact checksum -> faster scorer (see mlpilot.deploy.fastscore)
 
 
 class _ModelCache:
@@ -98,6 +99,26 @@ class _ModelCache:
                     shutil.rmtree(old.folder, ignore_errors=True)
             return loaded
 
+    def scorer_for(self, loaded: _Loaded, x: Deployment):
+        """The deployment's scorer: the ONNX Runtime one when the Performance Doctor turned fast scoring on (it
+        was checked to give the same answers), otherwise the model's own."""
+        fs = (x.config or {}).get("fast_scoring") or {}
+        if not fs.get("enabled") or not fs.get("uri") or fs.get("model_sha256") != loaded.meta.get("_artifact"):
+            return loaded.scorer
+        key = fs.get("sha256")
+        if key not in loaded.fast:
+            try:
+                from ...deploy.fastscore import onnx_scorer
+                from ..storage import sha256
+                blob = self.store.get(fs["uri"])
+                if key and sha256(blob) != key:
+                    raise ValueError("the ONNX file doesn't match its checksum")
+                loaded.fast[key] = onnx_scorer(loaded.model, blob)
+            except Exception:  # noqa: BLE001 - fall back to the original scorer, never fail the request
+                __import__("logging").getLogger("mlpilot.hub").warning("fast scoring unavailable for %s", x.id, exc_info=True)
+                loaded.fast[key] = None
+        return loaded.fast[key] or loaded.scorer
+
     def _load(self, mv: ModelVersion) -> _Loaded:
         from ...automl import load_model
         from ...deploy.server import _metadata, _scorer
@@ -114,6 +135,7 @@ class _ModelCache:
         except Exception:
             shutil.rmtree(folder, ignore_errors=True)
             raise
+        meta["_artifact"] = mv.artifact_sha256
         return _Loaded(model, meta, _scorer(model), folder)
 
 
@@ -383,7 +405,13 @@ def add_serving_routes(app, d):
         schema = getattr(getattr(loaded.model, "preprocess_", None), "input_schema_", None) or {}
         problems = validate_records(records, schema, expected_columns(loaded.model))
         try:
-            payload = loaded.scorer(records)
+            scorer = cache.scorer_for(loaded, x)
+            try:
+                payload = scorer(records)
+            except Exception:  # noqa: BLE001 - a fast scorer that fails falls back to the model itself
+                if scorer is loaded.scorer:
+                    raise
+                payload = loaded.scorer(records)
         except Exception as exc:  # noqa: BLE001
             record(session, x, 422, (time.perf_counter() - t0) * 1000, None)
             session.commit()

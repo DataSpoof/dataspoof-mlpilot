@@ -125,6 +125,7 @@ nav:
       - ZeroGPU (data larger than RAM): guide/zerogpu.md
       - Compute workers: guide/workers.md
       - Load testing: guide/load-testing.md
+      - Performance & reliability: guide/performance.md
       - Forecasting: guide/forecasting.md
       - Causal & uplift: guide/causal.md
       - Anomaly detection: guide/anomaly.md
