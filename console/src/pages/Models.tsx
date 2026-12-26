@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { Activity, Archive, BarChart3, Box, CalendarDays, CheckCircle2, Copy, Cpu, Database, FileText, Gauge, GitBranch, Grid2x2, Layers,
   ListChecks, MemoryStick, MoreHorizontal, Rocket, Scale, Server, Settings2, Star, Target, Upload, Wallet, Workflow, Filter, Clock } from "lucide-react";
 import { useConsole } from "../lib/api";
+import { useWorkspace } from "../lib/workspace";
 import { algo, bytes, dateTime, metric, num, title as tt, usd } from "../lib/format";
 import { RocChart } from "../components/charts";
 import { Badge, Button, C, Card, DataTable, ErrorBox, KpiCard, KpiRow, KV, Loading, PageHeader, Progress, StatusBadge, Tabs, cx, Empty } from "../components/ui";
@@ -11,6 +12,7 @@ import { RowMenu } from "../components/controls";
 
 export default function Models() {
   const nav = useNavigate();
+  const { workspace } = useWorkspace();
   const [params] = useSearchParams();
   const [selected, setSelected] = useState<string | undefined>(params.get("model") || undefined);
   const [page, setPage] = useState(1);
@@ -58,6 +60,7 @@ export default function Models() {
                 <div className="text-[13px] text-ink-700">{algo(s.algorithm)} | Version: v{s.version}{s.project && <> | Project: {s.project}</>}</div></div>
               <StatusBadge status={s.stage} dot /><RowMenu button label={`More actions for ${s.name}`} items={[
                 { label: "Compare models", onClick: () => nav("/models/compare") }, { label: "Deploy a version", onClick: () => nav("/deployments/new") },
+                { label: "Open risk dossier", onClick: () => window.open(dossierUrl(workspace, s.name, s.version, "html"), "_blank", "noopener") },
                 { label: "Copy model name", onClick: () => navigator.clipboard?.writeText(s.name) }]} />
             </div>
             <Tabs active={tab} onChange={setTab} tabs={[{ key: "overview", label: "Overview", icon: Gauge }, { key: "metrics", label: "Metrics", icon: BarChart3 }, { key: "artifacts", label: "Artifacts", icon: Box },
@@ -71,7 +74,18 @@ export default function Models() {
             ) : tab === "versions" ? (
               <Card title="Version History"><VersionTable s={s} /></Card>
             ) : tab === "artifacts" ? (
-              <Card title="Artifacts"><KV rows={[["Model artifact", bytes(s.size_bytes), Box], ["Signed", s.signed ? "Yes (Ed25519)" : "No", CheckCircle2], ["Risk", s.risk || "not reviewed", Scale]]} /></Card>
+              <div className="grid gap-4 lg:grid-cols-2">
+                <Card title="Artifacts"><KV rows={[["Model artifact", bytes(s.size_bytes), Box], ["Signed", s.signed ? "Yes (Ed25519)" : "No", CheckCircle2], ["Risk", s.risk || "not reviewed", Scale]]} /></Card>
+                <Card title="Model-risk dossier" subtitle="For a credit committee, model-risk team or auditor">
+                  <p className="text-[13px] text-ink-700">Purpose, data, methodology, held-out performance, outcome rates by group, explainability, approvals, monitoring, limitations and a sign-off block, from what the Hub recorded. Missing facts are listed as gaps.</p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {[["Open", "html"], ["PDF", "pdf"], ["JSON", "json"]].map(([l, f]) => (
+                      <a key={f} target={f === "html" ? "_blank" : undefined} rel="noreferrer" href={dossierUrl(workspace, s.name, s.version, f)}
+                        className={cx("inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] font-medium", f === "html" ? "bg-brand-600 text-white hover:bg-brand-700" : "border border-line hover:bg-slate-50")}><FileText className="h-4 w-4" />{l}</a>))}
+                  </div>
+                  <p className="mt-2 text-[12px] text-ink-500">Supports your model-risk policy; it is not a certification of regulatory compliance.</p>
+                </Card>
+              </div>
             ) : ["monitoring", "deployment", "explain", "usage", "logs"].includes(tab) ? (
               <Card title={tt(tab)}>
                 <p className="mb-3 text-[13.5px] text-ink-700">{({ monitoring: "Live quality, drift and alerts for this model.", deployment: s.deployment ? `Serving as ${s.deployment.name} (${s.deployment.environment}).` : "This model isn't deployed.",
@@ -163,4 +177,8 @@ function ConfusionMatrix({ m }: { m: number[][] }) {
         <span key={`${i}${j}`} className="grid h-14 place-items-center rounded-md text-[14px] font-semibold" style={{ background: `rgba(37,99,235,${0.12 + (v / max) * 0.75})`, color: v / max > 0.5 ? "white" : "#0f172a" }}>{v}</span>))])}
     </div>
   );
+}
+
+function dossierUrl(ws: string, name: string, version: number, format: string) {
+  return `/api/workspaces/${encodeURIComponent(ws)}/models/${encodeURIComponent(name)}/versions/${version}/risk-dossier?format=${format}`;
 }

@@ -3,10 +3,11 @@ import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import {
   AudioLines, Bell, Boxes, ChevronDown, CornerDownLeft, Cpu, FlaskConical, FolderOpen, Gauge, GitBranch, HelpCircle, Home,
   Image, LayoutGrid, LogOut, MessageSquareText, Rocket, Search, Settings, ShieldCheck, Sparkles, Table2, Target, Video,
-  Waves, Warehouse, Workflow, RefreshCw, ArrowRight, Menu, X, PieChart,
+  Waves, Warehouse, Workflow, RefreshCw, ArrowRight, Menu, X, PieChart, Lightbulb,
 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useConsole, auth } from "../lib/api";
+import { LanguagePicker, useT } from "../lib/i18n";
 import { useWorkspace } from "../lib/workspace";
 import { ago } from "../lib/format";
 import { Avatar, cx } from "./ui";
@@ -16,6 +17,7 @@ type Item = { label: string; to?: string; icon: ComponentType<{ className?: stri
 const NAV: Item[] = [
   { label: "Home", to: "/", icon: Home },
   { label: "Quick Start", to: "/start", icon: Rocket },
+  { label: "Solutions", to: "/solutions", icon: Lightbulb },
   { label: "Projects", to: "/projects", icon: FolderOpen },
   { label: "Datasets", to: "/datasets", icon: Table2 },
   { label: "Workspace", icon: FlaskConical, children: [
@@ -54,6 +56,7 @@ const ENGINE_COLOR: Record<string, string> = { Tabular: "text-emerald-400", "Tex
   "Audio (Speech)": "text-violet-400", Video: "text-red-400", Multimodal: "text-green-400" };
 
 function SidebarNav() {
+  const t = useT();
   const loc = useLocation();
   const active = (to: string) => (to === "/" ? loc.pathname === "/" : loc.pathname === to);
   const groupActive = (it: Item) => !!it.children?.some((c) => loc.pathname === c.to || (c.to !== "/" && loc.pathname.startsWith(c.to + "/")));
@@ -69,7 +72,7 @@ function SidebarNav() {
           <div key={it.label}>
             <button onClick={() => setOpen((o) => ({ ...o, [it.label]: !o[it.label] }))} aria-expanded={!!open[it.label]}
               className={cx("group flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors hover:bg-white/[0.06] hover:text-white", groupActive(it) && (open[it.label] ? "text-white" : "nav-active"))}>
-              <it.icon className={cx("h-[18px] w-[18px]", groupActive(it) ? "text-brand-300" : "text-slate-400 group-hover:text-slate-200", groupActive(it) && !open[it.label] && "text-white")} /><span className="flex-1">{it.label}</span>
+              <it.icon className={cx("h-[18px] w-[18px]", groupActive(it) ? "text-brand-300" : "text-slate-400 group-hover:text-slate-200", groupActive(it) && !open[it.label] && "text-white")} /><span className="flex-1">{t(it.label)}</span>
               <ChevronDown className={cx("chevron h-4 w-4 text-slate-500", open[it.label] && "rotate-180")} />
             </button>
             {open[it.label] && (
@@ -77,7 +80,7 @@ function SidebarNav() {
                 {it.children.map((c) => (
                   <NavLink key={c.to} to={c.to} end
                     className={cx("flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13.5px] transition-colors", active(c.to) ? "nav-active font-medium" : "text-slate-400 hover:bg-white/[0.06] hover:text-white")}>
-                    {c.label}
+                    {t(c.label)}
                   </NavLink>
                 ))}
               </div>
@@ -86,11 +89,11 @@ function SidebarNav() {
         ) : (
           <NavLink key={it.label} to={it.to!} end
             className={cx("group flex items-center gap-3 rounded-xl px-3 py-2 transition-colors", active(it.to!) ? "nav-active font-medium" : "hover:bg-white/[0.06] hover:text-white")}>
-            <it.icon className={cx("h-[18px] w-[18px]", active(it.to!) ? "text-white" : "text-slate-400 group-hover:text-slate-200")} />{it.label}
+            <it.icon className={cx("h-[18px] w-[18px]", active(it.to!) ? "text-white" : "text-slate-400 group-hover:text-slate-200")} />{t(it.label)}
           </NavLink>
         ))}
       </nav>
-      <div className="mb-1.5 mt-6 px-3 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">ML Engines</div>
+      <div className="mb-1.5 mt-6 px-3 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">{t("ML Engines")}</div>
       <nav className="space-y-0.5">
         {ENGINES.map((it) => (
           <NavLink key={it.label} to={it.to!}
@@ -282,6 +285,7 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
 }
 
 function GlobalSearch() {
+  const t = useT();
   const [open, setOpen] = useState(false);
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -294,7 +298,7 @@ function GlobalSearch() {
     <>
       <button onClick={() => setOpen(true)} aria-label="Search or jump to" aria-keyshortcuts={IS_MAC ? "Meta+K" : "Control+K"}
         className="relative mx-4 hidden h-10 min-w-0 max-w-[520px] flex-1 items-center gap-2.5 rounded-xl border border-white/[0.09] bg-white/[0.06] pl-3 pr-2 text-left text-[14px] text-slate-400 shadow-[inset_0_1px_0_rgba(255,255,255,.04)] transition-colors hover:border-white/20 hover:bg-white/[0.09] hover:text-slate-300 md:flex">
-        <Search className="h-4 w-4 shrink-0" /><span className="min-w-0 flex-1 truncate">Search datasets, projects, models, pipelines…</span>
+        <Search className="h-4 w-4 shrink-0" /><span className="min-w-0 flex-1 truncate">{t("Search datasets, projects, models, pipelines…")}</span>
         <kbd className="key border border-white/10 bg-white/[0.06] text-slate-300">{SHORTCUT}</kbd>
       </button>
       <button onClick={() => setOpen(true)} aria-label="Search or jump to" className="press grid h-9 w-9 shrink-0 place-items-center rounded-lg hover:bg-white/10 md:hidden"><Search className="h-5 w-5" /></button>
@@ -348,6 +352,7 @@ function SampleBanner() {
 }
 
 function UserMenu() {
+  const t = useT();
   const { me, workspace, setWorkspace, role, isSample } = useWorkspace();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -383,7 +388,7 @@ function UserMenu() {
           <Link to="/settings" onClick={() => setOpen(false)} className="flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-ink-100"><Settings className="h-4 w-4" />Settings & tokens</Link>
           <a href="/classic" className="flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-ink-100"><GitBranch className="h-4 w-4" />Classic Command Center</a>
           <button onClick={() => { auth.clear(); window.dispatchEvent(new Event("mlp:signed-out")); }}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-rose-600 hover:bg-rose-50"><LogOut className="h-4 w-4" />Sign out</button>
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-rose-600 hover:bg-rose-50"><LogOut className="h-4 w-4" />{t("Sign out")}</button>
         </div>
       )}
     </div>
@@ -404,14 +409,16 @@ export function Logo() {
 }
 
 export function Shell({ children }: { children: ReactNode }) {
+  const t = useT();
   return (
     <div className="min-h-screen bg-navy-900">
       <header className="shell-header sticky top-0 z-40 flex h-[60px] items-center px-3 text-white sm:px-4">
         <MobileNav />
         <Link to="/" className="flex min-w-0 items-center gap-2 lg:w-[220px] lg:shrink-0"><Logo /><span className="text-[21px] font-bold tracking-[-0.02em]">ML<span className="bg-gradient-to-r from-brand-300 to-violet-300 bg-clip-text text-transparent">Pilot</span></span></Link>
-        <span className="hidden rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[12px] font-medium text-slate-400 xl:block">Enterprise Data Science Platform</span>
+        <span className="hidden rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[12px] font-medium text-slate-400 xl:block">{t("Enterprise Data Science Platform")}</span>
         <GlobalSearch />
         <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
+          <LanguagePicker dark />
           <Notifications />
           <a href="https://dataspoof.github.io/dataspoof-mlpilot/" target="_blank" rel="noreferrer" className="press hidden h-9 w-9 place-items-center rounded-lg text-slate-300 hover:bg-white/[0.07] hover:text-white sm:grid" aria-label="Help"><HelpCircle className="h-5 w-5" /></a>
           <Link to="/settings" className="press mr-2 hidden h-9 w-9 place-items-center rounded-lg text-slate-300 hover:bg-white/[0.07] hover:text-white sm:grid" aria-label="Settings"><Settings className="h-5 w-5" /></Link>

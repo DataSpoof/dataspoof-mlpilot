@@ -2,12 +2,13 @@
 // a cleaned dataset, a management dashboard (raw and cleaned), and a prediction model. It only joins up existing
 // Hub APIs: dataset upload, AutoBI raw-and-cleaned dashboards, and AutoPilot plan + run.
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   ArrowRight, BrainCircuit, CheckCircle2, CircleDashed, Database, FileUp, LayoutDashboard, Loader2, Rocket, Sparkles, Wand2, XCircle,
 } from "lucide-react";
 import { api, auth, useHub, wsPath } from "../lib/api";
 import { useWorkspace } from "../lib/workspace";
+import { useT } from "../lib/i18n";
 import { metric, num } from "../lib/format";
 import { Button, Card, cx } from "../components/ui";
 import { inputCls } from "../components/controls";
@@ -19,11 +20,15 @@ const LIKELY_TARGET = /(churn|target|label|default|fraud|status|outcome|result|p
 
 export default function QuickStart() {
   const { workspace } = useWorkspace();
+  const t = useT();
+  const tr = t;                                           // the hero cards' map shadows t
+  const [params] = useSearchParams();
+  const wantTarget = params.get("target") || "";          // from a Solution: the column to predict
   const datasets = useHub<any[]>("/api/workspaces/{ws}/datasets");
   const fileRef = useRef<HTMLInputElement>(null);
   const [drag, setDrag] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [dsId, setDsId] = useState("");
+  const [dsId, setDsId] = useState(params.get("dataset") || "");
   const detail = useHub<any>(dsId ? `/api/datasets/${dsId}` : null);
   const [target, setTarget] = useState<string>("");
   const [phase, setPhase] = useState<Phase>("idle");
@@ -41,7 +46,8 @@ export default function QuickStart() {
   useEffect(() => {
     if (!d) return;
     const uc = (d.domain?.use_cases || []).find((u: any) => u.target_column && columns.includes(u.target_column));
-    const guess = uc?.target_column || [...columns].reverse().find((c) => LIKELY_TARGET.test(c)) || "";
+    const asked = wantTarget && columns.find((c) => c.toLowerCase() === wantTarget.toLowerCase());
+    const guess = asked || uc?.target_column || [...columns].reverse().find((c) => LIKELY_TARGET.test(c)) || "";
     setTarget(guess);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [d?.id]);
@@ -94,30 +100,30 @@ export default function QuickStart() {
     <div className="mx-auto max-w-6xl">
       <section className="relative mb-5 overflow-hidden rounded-3xl bg-hero-gradient px-6 py-7 text-white shadow-card sm:px-8">
         <div className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-0.5 text-[12px] font-semibold ring-1 ring-inset ring-white/20"><Rocket className="h-3.5 w-3.5" />Quick Start</div>
-        <h1 className="text-[28px] font-bold leading-tight tracking-[-0.025em] sm:text-[32px]">From a raw file to answers, in one go</h1>
-        <p className="mt-2 max-w-2xl text-[14.5px] leading-relaxed text-white/80">Upload your data and MLPilot gives you a cleaned dataset, a management dashboard and a working prediction model, all on your own server.</p>
+        <h1 className="text-[28px] font-bold leading-tight tracking-[-0.025em] sm:text-[32px]">{t("From a raw file to answers, in one go")}</h1>
+        <p className="mt-2 max-w-2xl text-[14.5px] leading-relaxed text-white/80">{t("Upload your data and MLPilot gives you a cleaned dataset, a management dashboard and a working prediction model, all on your own server.")}</p>
         <div className="mt-5 grid gap-3 sm:grid-cols-3">
           {[[Database, "Cleaned data", "Missing values, duplicates, typos and outliers fixed"], [LayoutDashboard, "Management dashboard", "KPIs and charts, before and after cleaning"], [BrainCircuit, "Prediction model", "Trained, tested and saved in the registry"]].map(([I, t, s]: any) => (
             <div key={t} className="flex items-start gap-3 rounded-2xl bg-white/10 px-4 py-3 ring-1 ring-inset ring-white/15">
-              <I className="mt-0.5 h-5 w-5 shrink-0 text-white/90" /><div><div className="text-[14px] font-semibold">{t}</div><div className="text-[12.5px] text-white/70">{s}</div></div></div>))}
+              <I className="mt-0.5 h-5 w-5 shrink-0 text-white/90" /><div><div className="text-[14px] font-semibold">{tr(t)}</div><div className="text-[12.5px] text-white/70">{tr(s)}</div></div></div>))}
         </div>
       </section>
 
       <div className="grid gap-4 lg:grid-cols-2">
         {/* 1. data */}
-        <Card title={<Num n={1} text="Your data" />}>
+        <Card title={<Num n={1} text={t("Your data")} />}>
           <div onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
             onDrop={(e) => { e.preventDefault(); setDrag(false); const f = e.dataTransfer.files?.[0]; if (f) upload(f); }}
             className={cx("grid place-items-center rounded-2xl border-2 border-dashed px-4 py-7 text-center transition-colors", drag ? "border-brand-400 bg-brand-50" : "border-line bg-slate-50/60")}>
             {uploading ? <Loader2 className="h-7 w-7 animate-spin text-brand-600" /> : <FileUp className="h-7 w-7 text-brand-600" />}
-            <p className="mt-2 text-[14px] font-semibold text-ink-900">{uploading ? "Uploading…" : "Drop a CSV, Excel or Parquet file here"}</p>
-            <p className="text-[12.5px] text-ink-500">or</p>
-            <Button className="mt-1.5" icon={FileUp} onClick={() => fileRef.current?.click()} disabled={uploading}>Choose a file</Button>
+            <p className="mt-2 text-[14px] font-semibold text-ink-900">{uploading ? t("Uploading…") : t("Drop a CSV, Excel or Parquet file here")}</p>
+            <p className="text-[12.5px] text-ink-500">{t("or")}</p>
+            <Button className="mt-1.5" icon={FileUp} onClick={() => fileRef.current?.click()} disabled={uploading}>{t("Choose a file")}</Button>
             <input ref={fileRef} type="file" accept=".csv,.tsv,.xlsx,.xls,.parquet,.json" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) upload(f); e.target.value = ""; }} />
           </div>
-          <div className="mt-3 flex items-center gap-2 text-[13px] text-ink-500"><span className="h-px flex-1 bg-line" />or use data you already uploaded<span className="h-px flex-1 bg-line" /></div>
+          <div className="mt-3 flex items-center gap-2 text-[13px] text-ink-500"><span className="h-px flex-1 bg-line" />{t("or use data you already uploaded")}<span className="h-px flex-1 bg-line" /></div>
           <select aria-label="Dataset" className={cx(inputCls, "mt-2")} value={dsId} onChange={(e) => setDsId(e.target.value)}>
-            <option value="">Pick a dataset…</option>
+            <option value="">{t("Pick a dataset…")}</option>
             {latest.map((x) => <option key={x.id} value={x.id}>{x.name} v{x.version} · {num(x.rows)} rows</option>)}
           </select>
           {d && <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 rounded-xl bg-slate-50 px-3.5 py-2.5 text-[13px] text-ink-700">
@@ -126,16 +132,16 @@ export default function QuickStart() {
         </Card>
 
         {/* 2. what to predict */}
-        <Card title={<Num n={2} text="What should the model predict?" />}>
+        <Card title={<Num n={2} text={t("What should the model predict?")} />}>
           <p className="mb-2 text-[13px] text-ink-500">Pick the column you want to forecast or classify, such as sales, churn, default or price. MLPilot picks the model type and checks it on data it hasn't seen.</p>
           <select aria-label="Column to predict" className={inputCls} value={target} onChange={(e) => setTarget(e.target.value)} disabled={!d}>
-            <option value="">Don't build a model (data and dashboard only)</option>
+            <option value="">{t("Don't build a model (data and dashboard only)")}</option>
             {columns.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
           {target && d && <p className="mt-2 text-[12.5px] text-ink-500">Suggested from your data; change it if another column matters more.</p>}
           <Button variant="primary" className="mt-5 w-full justify-center !py-3 text-[15px]" icon={Wand2} disabled={!ready} loading={phase === "working"} onClick={build}>
-            {target ? "Clean, build the dashboard and train the model" : "Clean and build the dashboard"}</Button>
-          {!dsId && <p className="mt-2 text-center text-[12.5px] text-ink-500">Upload or pick a dataset first.</p>}
+            {target ? t("Clean, build the dashboard and train the model") : t("Clean and build the dashboard")}</Button>
+          {!dsId && <p className="mt-2 text-center text-[12.5px] text-ink-500">{t("Upload or pick a dataset first.")}</p>}
           {err && <p role="alert" className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-[13px] text-red-700">{err}</p>}
         </Card>
       </div>

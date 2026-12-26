@@ -4,7 +4,9 @@ metadata:
   name: {{ include "hub.fullname" . }}
   labels: {{- include "hub.labels" . | nindent 4 }}
 spec:
+  {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicas }}
+  {{- end }}
   selector:
     matchLabels: {{- include "hub.selector" . | nindent 6 }}
   template:
@@ -31,6 +33,18 @@ spec:
             - {name: AC_HUB_ARTIFACTS, value: {{ .Values.artifacts.root | quote }}}
             - {name: AC_HUB_MAX_ARTIFACT_MB, value: {{ .Values.maxArtifactMB | quote }}}
             - {name: AC_OFFLINE, value: "1"}
+            - {name: AC_HUB_REPLICAS, value: {{ (ternary .Values.autoscaling.maxReplicas .Values.replicas .Values.autoscaling.enabled) | quote }}}
+            - {name: AC_HUB_PROFILE, value: {{ .Values.profile | quote }}}
+            - {name: AC_HUB_AUTO_MIGRATE, value: {{ ternary "0" "1" .Values.migrations.job | quote }}}
+            - name: AC_HUB_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef: {name: {{ include "hub.appSecret" . }}, key: ENCRYPTION_KEY, optional: true}
+            - name: AC_HUB_LICENSE
+              valueFrom:
+                secretKeyRef: {name: {{ include "hub.appSecret" . }}, key: LICENSE, optional: true}
+            - name: AC_HUB_AUDIT_SINK
+              valueFrom:
+                secretKeyRef: {name: {{ include "hub.appSecret" . }}, key: AUDIT_COPY_URL, optional: true}
             {{- if .Values.oidc.issuer }}
             - {name: AC_OIDC_ISSUER, value: {{ .Values.oidc.issuer | quote }}}
             - {name: AC_OIDC_AUDIENCE, value: {{ .Values.oidc.audience | quote }}}
@@ -45,13 +59,18 @@ spec:
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-          readinessProbe:
-            httpGet: {path: /health, port: http}
+          startupProbe:
+            httpGet: {path: /livez, port: http}
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:               # database reachable, schema current, artifact store writable
+            httpGet: {path: /readyz, port: http}
             periodSeconds: 10
-          livenessProbe:
-            httpGet: {path: /health, port: http}
-            initialDelaySeconds: 20
+            failureThreshold: 3
+          livenessProbe:                # the process answers; never restarted for a database outage
+            httpGet: {path: /livez, port: http}
             periodSeconds: 20
+            failureThreshold: 3
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

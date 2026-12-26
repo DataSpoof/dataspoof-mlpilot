@@ -129,6 +129,13 @@ def main(argv=None):
     hs.add_argument("--allow-http", action="store_true",
                     help="allow plain HTTP on a non-local address (only on a network you control)")
     hsub.add_parser("new-key", help="print a new AC_HUB_ENCRYPTION_KEY (encryption at rest)")
+    hm = hsub.add_parser("migrate", help="upgrade the Hub database schema (backs up SQLite first)")
+    hm.add_argument("--status", action="store_true", help="only show the current version and what's pending")
+    hb = hsub.add_parser("backup", help="back up the Hub database and artifact store (checksummed)")
+    hb.add_argument("--out", default="hub-backups", help="folder for the backup (a new timestamped folder inside)")
+    hrs = hsub.add_parser("restore", help="verify and restore a Hub backup (stop the Hub servers first)")
+    hrs.add_argument("backup", help="the backup folder (hub-backups/backup-...)")
+    hrs.add_argument("--overwrite", action="store_true", help="replace an existing database file / artifact folder")
     ha = hsub.add_parser("create-admin", help="create a platform admin and print an API token (once)")
     ha.add_argument("--name", default="admin")
     ha.add_argument("--email")
@@ -151,6 +158,23 @@ def main(argv=None):
     hr = hsub.add_parser("run-job", help="run one claimed job (used inside a Kubernetes pod)")
     hr.add_argument("job_id")
     hr.add_argument("--allow-commands", action="store_true")
+
+    li = sub.add_parser("license", help="issue and inspect MLPilot licences (issuing needs DataSpoof's signing key)")
+    lsub = li.add_subparsers(dest="license_cmd", required=True)
+    lk = lsub.add_parser("keygen", help="create a new signing key (keep it secret, never commit it)")
+    lk.add_argument("--out", required=True)
+    lis = lsub.add_parser("issue", help="sign a licence and print it")
+    lis.add_argument("--key", required=True, help="the private signing key (PEM)")
+    lis.add_argument("--customer", required=True)
+    lis.add_argument("--plan", required=True, choices=["pilot", "starter", "business", "enterprise"])
+    lis.add_argument("--users", type=int, help="named users (omit: unlimited)")
+    lis.add_argument("--models", type=int, help="live models (omit: unlimited)")
+    lis.add_argument("--days", type=int, default=365)
+    lis.add_argument("--support", help="support level (default: the plan)")
+    lis.add_argument("--feature", action="append", default=[], help="extra entitlement (repeatable)")
+    lis.add_argument("--out", help="write to this file instead of printing")
+    lsh = lsub.add_parser("show", help="verify a licence file and show what it covers")
+    lsh.add_argument("file")
 
     _pipeline_parsers(sub)
     _engine_parsers(sub)
@@ -184,12 +208,65 @@ def main(argv=None):
         if args.out:
             rep.save(args.out)
         return 0 if rep.passed else 1
+    if args.cmd == "license":
+        import pathlib
+
+        from ..hub import licensing
+        if args.license_cmd == "keygen":
+            pub = licensing.keygen(args.out)
+            print(f"private key written to {args.out} (keep it secret; back it up; never commit it)", file=sys.stderr)
+            print(f"public key (add to mlpilot/hub/licensing.py PUBLIC_KEYS): {pub}")
+            return 0
+        if args.license_cmd == "issue":
+            text = licensing.issue(pathlib.Path(args.key).read_bytes(), customer=args.customer, plan=args.plan, users=args.users,
+                                   models=args.models, days=args.days, support=args.support, features=args.feature)
+            if args.out:
+                pathlib.Path(args.out).write_text(text, encoding="utf-8")
+                print(f"licence written to {args.out}", file=sys.stderr)
+            else:
+                print(text, end="")
+            return 0
+        try:
+            st = licensing.state(licensing.verify(pathlib.Path(args.file).read_text(encoding="utf-8")))
+        except licensing.LicenseError as exc:
+            print(f"invalid: {exc}", file=sys.stderr)
+            return 1
+        for k in ("customer", "plan", "users", "models", "support", "issued", "expires", "status", "days_left", "id"):
+            print(f"{k:>10}: {'unlimited' if st.get(k) is None and k in ('users', 'models') else st.get(k)}")
+        return 0
     if args.cmd == "hub":
         if args.hub_cmd == "new-key":
             from ..hub.storage import new_key
             print(new_key())
             print("Set it as AC_HUB_ENCRYPTION_KEY (ideally a vault:// reference). Keep it safe: without it the "
                   "encrypted artifacts can't be read.", file=sys.stderr)
+            return 0
+        if args.hub_cmd in ("migrate", "backup", "restore"):
+            from ..secretstore import resolve
+            url = resolve(os.environ.get("AC_HUB_DATABASE_URL", "sqlite:///./hub.db"))
+            artifacts = resolve(os.environ.get("AC_HUB_ARTIFACTS", "./hub-artifacts"))
+            if args.hub_cmd == "migrate":
+                from ..hub import migrations
+                from ..hub.db import create_tables, make_engine
+                engine = make_engine(url)
+                migrations.check_not_newer(engine)
+                if not args.status:
+                    create_tables(engine)
+                    done = migrations.upgrade(engine, url=url)
+                    print(f"applied: {', '.join(f'v{v}' for v in done)}" if done else "already up to date")
+                st = migrations.status(engine)
+                print(f"schema v{st['version']} (this MLPilot knows up to v{st['latest']})")
+                for p_ in st["pending"]:
+                    print(f"  pending v{p_['version']}: {p_['name']}")
+                return 0
+            if args.hub_cmd == "backup":
+                from ..hub.ops import hub_backup
+                m = hub_backup(url, artifacts, args.out)
+                print(f"backup written to {m.path} ({', '.join(m.sources)})")
+                return 0
+            from ..hub.ops import hub_restore
+            done = hub_restore(args.backup, url, artifacts, overwrite=args.overwrite)
+            print("restored: " + ", ".join(f"{k} ({v} files)" for k, v in done.items()))
             return 0
         if args.hub_cmd == "create-admin":
             from ..hub.app import bootstrap_admin

@@ -26,6 +26,7 @@ SOURCE_GROUPS = {"database": ("postgresql", "mysql", "sqlserver", "oracle", "red
                  "file_storage": ("s3", "gcs", "azure_blob", "adls", "local", "hdfs", "sftp"),
                  "api": ("rest", "graphql", "salesforce", "http"),
                  "streaming": ("kafka", "kinesis", "pubsub", "eventhub"),
+                 "business_apps": ("tally", "zoho_books", "sap_b1", "busy", "google_sheets"),
                  "external": ()}
 DIM_KEYS = ("completeness", "validity", "uniqueness", "consistency")
 
@@ -43,6 +44,61 @@ class DatasetMetaIn(BaseModel):
     zone: str | None = Field(default=None, pattern="^(bronze|silver|gold)$")
     environment: str | None = Field(default=None, pattern="^(production|staging|dev)$")
     status: str | None = Field(default=None, pattern="^(active|deprecated|archived)$")
+
+
+class PullIn(BaseModel):
+    dataset: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,99}$")
+    entity: str | None = Field(default=None, max_length=100)     # Tally: vouchers|ledgers; Zoho: module; SAP: entity
+    from_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    to_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    filter: str | None = Field(default=None, max_length=500)
+    project_id: str | None = None
+
+
+def business_source(c: Connector):
+    """The ingestion source for a business-app connector, from its settings (credentials stay references)."""
+    from ...ingestion import business_apps as b
+    cfg = c.config or {}
+    if c.kind == "tally":
+        return b.TallySource(cfg.get("url", "http://localhost:9000"), company=cfg.get("company"))
+    if c.kind == "zoho_books":
+        return b.ZohoBooksSource(cfg["organization_id"], client_id=cfg["client_id"], client_secret=cfg["client_secret"],
+                                 refresh_token=cfg["refresh_token"], dc=cfg.get("dc", "in"))
+    if c.kind == "sap_b1":
+        return b.SAPB1Source(cfg["url"], cfg["company_db"], cfg["username"], password=cfg["password"],
+                             verify=cfg.get("ca_bundle") or cfg.get("verify", True))
+    if c.kind == "google_sheets":
+        return b.GoogleSheetsSource(cfg["sheet"], worksheet=cfg.get("worksheet"), service_account=cfg.get("service_account"))
+    if c.kind == "busy":
+        return b.BusySource()
+    raise AuthError(422, f"'{c.kind}' isn't a business-app connector")
+
+
+def pull_business(c: Connector, body: PullIn):
+    import polars as pl
+    src = business_source(c)
+    cfg = c.config or {}
+    if c.kind == "tally":
+        if (body.entity or "vouchers") == "ledgers":
+            return src.ledgers()
+        if not (body.from_date and body.to_date):
+            raise AuthError(422, "Tally vouchers need from_date and to_date")
+        return src.vouchers(body.from_date, body.to_date)
+    if c.kind == "zoho_books":
+        return src.read(body.entity or "invoices")
+    if c.kind == "sap_b1":
+        return src.read(body.entity or "Invoices", filter=body.filter)
+    if c.kind == "google_sheets":
+        return src.read()
+    if c.kind == "busy":
+        if cfg.get("url"):
+            if not body.filter:
+                raise AuthError(422, "Busy on SQL Server: pass the SELECT query as 'filter'")
+            return src.from_sql(cfg["url"], body.filter)
+        if cfg.get("export_path"):
+            return src.from_export(cfg["export_path"])
+        raise AuthError(422, "Busy needs 'url' (SQL Server edition) or 'export_path' (an exported report) in its settings")
+    return pl.DataFrame()
 
 
 class ConnectorIn(BaseModel):
@@ -78,6 +134,19 @@ def test_connector(c: Connector) -> tuple[str, str]:
     from ...secretstore import resolve
     cfg = c.config or {}
     try:
+        if c.kind in SOURCE_GROUPS["business_apps"]:
+            src = business_source(c)
+            if c.kind == "tally":
+                return ("connected", "Tally answered") if src.ping() else ("error", "Tally didn't answer as a Tally server")
+            if c.kind == "zoho_books":
+                src.token()
+                return "connected", "token refreshed"
+            if c.kind == "google_sheets":
+                return "connected", f"{src.read().height} rows readable"
+            if c.kind == "sap_b1":
+                src.read(cfg.get("test_entity", "Items"), filter=None, max_rows=1)
+                return "connected", "Service Layer login and read succeeded"
+            return "unverified", "Busy is read from exports or SQL Server when pulled"
         if c.kind in SOURCE_GROUPS["file_storage"] and cfg.get("uri"):
             from ...bigdata.storage import Storage
             opts = {k: resolve(v) if isinstance(v, str) else v for k, v in (cfg.get("storage_options") or {}).items()}
@@ -294,6 +363,36 @@ def add_lake_routes(app, d):
         c.last_checked_at = utcnow()
         audit(session, user.email or user.subject, "connector.tested", workspace=ws.name, target=c.name, details={"status": c.status})
         return {"id": c.id, "status": c.status, "note": note}
+
+    @app.post("/api/connectors/{connector_id}/pull", status_code=201)
+    def pull_connector(connector_id: str, body: PullIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
+        """Read from a business app (Tally, Zoho Books, SAP B1, Busy, Google Sheets) into a new dataset version."""
+        c = session.get(Connector, connector_id)
+        if c is None:
+            raise AuthError(404, "Connector not found")
+        from ..db import Workspace
+        from ..permissions import check as check_permission
+        ws = session.get(Workspace, c.workspace_id)
+        authorize(session, user, ws, "data_scientist")
+        check_permission(session, user, ws, "data.upload")
+        if c.kind not in SOURCE_GROUPS["business_apps"]:
+            raise AuthError(422, "Pull works for business-app connectors (tally, zoho_books, sap_b1, busy, google_sheets)")
+        try:
+            df = pull_business(c, body)
+        except AuthError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the source's own message, without secrets
+            from ...redact import redact
+            c.status = "error"
+            raise AuthError(502, redact(f"{c.kind} read failed: {type(exc).__name__}: {exc}")[:400]) from None
+        if not df.height:
+            raise AuthError(422, f"{c.name} returned no rows")
+        ds = d.save_dataset(session, ws, user, df, body.dataset, source=f"{c.kind}:{c.name}:{body.entity or ''}".rstrip(":"),
+                            project_id=body.project_id)
+        c.status, c.last_checked_at = "connected", utcnow()
+        audit(session, user.email or user.subject, "connector.pulled", workspace=ws.name, target=c.name,
+              details={"dataset": f"{ds.name}:v{ds.version}", "rows": ds.rows, "entity": body.entity})
+        return {"dataset_id": ds.id, "name": ds.name, "version": ds.version, "rows": ds.rows, "columns": ds.columns}
 
     @app.post("/api/workspaces/{ws_name}/lake/metrics", status_code=202)
     def push_lake_metrics(ws_name: str, body: dict, user: User = Depends(current_user), session=Depends(db, scope="function")):

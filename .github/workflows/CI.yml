@@ -123,6 +123,51 @@ jobs:
       - run: python -m pip install ".[test,server]"
       - run: python -m pytest tests/test_docker_stacks.py -q -p no:cacheprovider -rs
 
+  postgres:
+    # The Hub on a real PostgreSQL: concurrent first start, migrations, leases and lockout across two servers,
+    # pg_dump backup and restore; then the enterprise, Indian-data and outputs suites.
+    name: test (Hub on PostgreSQL 16)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: {POSTGRES_PASSWORD: ci, POSTGRES_DB: hubtest}
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 20
+    env:
+      AC_TEST_POSTGRES_URL: postgresql+psycopg://postgres:ci@localhost:5432/hubtest
+      AC_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - run: python -m pip install ".[test,server,excel]"
+      - run: python -m pytest tests/test_enterprise.py tests/test_india_data.py tests/test_outputs.py tests/test_solutions_dossier.py -q -p no:cacheprovider -rs
+
+  deploy-kits:
+    # The Helm chart lints and renders (default and HA values), the compose stacks parse, the installer is valid sh.
+    name: deploy kits (Helm, Compose, installer)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - run: helm lint deploy/helm/mlpilot-hub --set database.url=postgresql://x
+      - run: |
+          helm template t deploy/helm/mlpilot-hub --set database.url=postgresql://x > /tmp/default.yaml
+          helm template t deploy/helm/mlpilot-hub --set database.url=postgresql://x --set autoscaling.enabled=true \
+            --set ingress.enabled=true --set secrets.encryptionKey=k > /tmp/ha.yaml
+          grep -q "kind: HorizontalPodAutoscaler" /tmp/ha.yaml && grep -q "path: /readyz" /tmp/ha.yaml && grep -q "hub\", \"migrate" /tmp/ha.yaml
+      - run: |
+          HUB_DB_PASSWORD=x HUB_ENCRYPTION_KEY=y docker compose -f deploy/production/docker-compose.yml --env-file deploy/production/.env.example config -q
+          docker compose -f deploy/hub/docker-compose.yml config -q
+      - run: sh -n deploy/install/install.sh && sh -n deploy/install/make-offline-bundle.sh
+      - run: docker run --rm -v "$PWD/deploy/production/Caddyfile:/etc/caddy/Caddyfile:ro" -e MLPILOT_DOMAIN=mlpilot.test -e TLS_MODE=internal caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile
+
   typecheck:
     runs-on: ubuntu-latest
     steps:

@@ -16,7 +16,18 @@ const ZONE_STYLE: Record<string, { box: string; tone: any; label: string; sub: s
 };
 const SOURCE_ICON: Record<string, any> = { database: Database, file_storage: FolderOpen, api: Code2, streaming: Radio, external: Cloud };
 const SOURCE_LABEL: Record<string, string> = { database: "Databases", file_storage: "File Storage", api: "APIs", streaming: "Streaming", external: "External Data" };
-const CONNECTOR_COLOR: Record<string, string> = { s3: "#f59e0b", azure_blob: "#0ea5e9", gcs: "#ea4335", snowflake: "#38bdf8", databricks: "#ef4444",
+// Indian business apps: example settings (credentials only as secret references) and what can be pulled
+const BUSINESS: Record<string, { label: string; config: string; entities: string[] }> = {
+  tally: { label: "Tally Prime / ERP 9", config: '{"url": "http://tally-pc:9000", "company": "ABC Traders Pvt Ltd"}', entities: ["vouchers", "ledgers"] },
+  zoho_books: { label: "Zoho Books", config: '{"organization_id": "60012345", "dc": "in", "client_id": "env://ZOHO_CLIENT_ID", "client_secret": "env://ZOHO_CLIENT_SECRET", "refresh_token": "vault://secret/zoho#refresh_token"}',
+    entities: ["invoices", "bills", "contacts", "items", "salesorders", "purchaseorders", "expenses", "customerpayments", "journals"] },
+  sap_b1: { label: "SAP Business One", config: '{"url": "https://sap-b1:50000/b1s/v1", "company_db": "SBODEMOIN", "username": "manager", "password": "vault://secret/sap#password"}',
+    entities: ["Invoices", "Orders", "BusinessPartners", "Items", "PurchaseInvoices", "IncomingPayments", "JournalEntries"] },
+  busy: { label: "Busy Accounting", config: '{"export_path": "D:/Busy/exports/sales_register.xlsx"}', entities: ["report"] },
+  google_sheets: { label: "Google Sheets", config: '{"sheet": "https://docs.google.com/spreadsheets/d/<id>/edit#gid=0"}', entities: ["sheet"] },
+};
+
+const CONNECTOR_COLOR: Record<string, string> = { tally: "#1d4ed8", zoho_books: "#e42527", sap_b1: "#0a6ed1", busy: "#7c3aed", google_sheets: "#0f9d58", s3: "#f59e0b", azure_blob: "#0ea5e9", gcs: "#ea4335", snowflake: "#38bdf8", databricks: "#ef4444",
   redshift: "#2563eb", kafka: "#111827", mysql: "#0e7490", postgresql: "#1d4ed8", local: "#64748b" };
 
 export default function DataLake() {
@@ -175,20 +186,55 @@ export default function DataLake() {
 
 function ConnectorsGrid({ connectors, onAdd, onToast }: { connectors: any[]; onAdd: () => void; onToast: (m: string) => void }) {
   const test = useAction((id: string) => api("POST", `/api/connectors/${id}/test`));
+  const [pull, setPull] = useState<any>(null);
   return (
     <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-5">
       {connectors.slice(0, 9).map((c) => (
-        <button key={c.id} title={`Test ${c.name}`} onClick={() => test.mutate(c.id, { onSuccess: (r: any) => onToast(`${c.name}: ${r.status} (${r.note})`) })}
-          className="rounded-xl border border-line px-2 py-2.5 text-center hover:border-brand-500">
-          <span className="mx-auto mb-1 grid h-7 w-7 place-items-center rounded-md text-[11px] font-bold text-white" style={{ background: CONNECTOR_COLOR[c.kind] || "#64748b" }}>{c.name.slice(0, 2).toUpperCase()}</span>
-          <div className="truncate text-[12.5px] font-semibold">{c.name}</div>
-          <StatusBadge status={c.status} dot />
-        </button>
+        <div key={c.id} className="rounded-xl border border-line px-2 py-2.5 text-center hover:border-brand-500">
+          <button title={`Test ${c.name}`} className="w-full" onClick={() => test.mutate(c.id, { onSuccess: (r: any) => onToast(`${c.name}: ${r.status} (${r.note})`), onError: (e: any) => onToast(`${c.name}: ${e.message}`) })}>
+            <span className="mx-auto mb-1 grid h-7 w-7 place-items-center rounded-md text-[11px] font-bold text-white" style={{ background: CONNECTOR_COLOR[c.kind] || "#64748b" }}>{c.name.slice(0, 2).toUpperCase()}</span>
+            <div className="truncate text-[12.5px] font-semibold">{c.name}</div>
+            <StatusBadge status={c.status} dot />
+          </button>
+          {BUSINESS[c.kind] && <button onClick={() => setPull(c)} className="mt-1 text-[11.5px] font-semibold text-brand-600 hover:underline">Pull data</button>}
+        </div>
       ))}
+      <PullModal connector={pull} onClose={() => setPull(null)} onDone={(m) => { setPull(null); onToast(m); }} />
       <button onClick={onAdd} className="rounded-xl border border-dashed border-line px-2 py-2.5 text-center text-brand-600 hover:border-brand-500">
         <Plus className="mx-auto mb-1 h-6 w-6" /><div className="text-[12.5px] font-semibold">Add Source</div><div className="text-[11px] text-ink-500">25+ connectors</div>
       </button>
     </div>
+  );
+}
+
+function PullModal({ connector: c, onClose, onDone }: { connector: any; onClose: () => void; onDone: (msg: string) => void }) {
+  const b = c ? BUSINESS[c.kind] : null;
+  const [entity, setEntity] = useState("");
+  const [dataset, setDataset] = useState("");
+  const [from, setFrom] = useState("2024-04-01");
+  const [to, setTo] = useState("2025-03-31");
+  const [query, setQuery] = useState("");
+  const ent = entity || b?.entities[0] || "";
+  const m = useAction(() => api("POST", `/api/connectors/${c.id}/pull`, {
+    dataset: dataset || `${c.name}_${ent}`.replace(/[^A-Za-z0-9_.-]+/g, "_").slice(0, 100), entity: ent,
+    ...(c.kind === "tally" && ent === "vouchers" ? { from_date: from, to_date: to } : {}), ...(query ? { filter: query } : {}) }));
+  if (!c || !b) return null;
+  return (
+    <Modal open={!!c} onClose={onClose} title={`Pull from ${c.name}`}
+      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={m.isPending}
+        onClick={() => m.mutate(undefined, { onSuccess: (r: any) => onDone(`${r.name} v${r.version}: ${num(r.rows)} rows from ${c.name}`) })}>Pull into a dataset</Button></>}>
+      <div className="grid grid-cols-2 gap-3">
+        {b.entities.length > 1 && <Field label="What to read"><select className={inputCls} value={ent} onChange={(e) => setEntity(e.target.value)}>{b.entities.map((x) => <option key={x}>{x}</option>)}</select></Field>}
+        <Field label="Dataset name" hint="A new version if it exists"><input className={inputCls} value={dataset} placeholder={`${c.name}_${ent}`} onChange={(e) => setDataset(e.target.value)} /></Field>
+        {c.kind === "tally" && ent === "vouchers" && <>
+          <Field label="From"><input type="date" className={inputCls} value={from} onChange={(e) => setFrom(e.target.value)} /></Field>
+          <Field label="To"><input type="date" className={inputCls} value={to} onChange={(e) => setTo(e.target.value)} /></Field></>}
+        {c.kind === "sap_b1" && <div className="col-span-2"><Field label="Filter (OData, optional)"><input className={inputCls} value={query} placeholder="DocDate ge '2024-04-01'" onChange={(e) => setQuery(e.target.value)} /></Field></div>}
+        {c.kind === "busy" && c.config?.url && <div className="col-span-2"><Field label="SQL query"><textarea className={cx(inputCls, "h-20 font-mono text-[12.5px]")} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="SELECT * FROM Tran1" /></Field></div>}
+      </div>
+      <p className="mt-3 text-[12.5px] text-ink-500">Amounts in lakh/crore, Dr/Cr balances, day-first dates and total rows are tidied on the way in.</p>
+      {m.error && <p role="alert" className="mt-3 text-[13px] text-red-600">{m.error.message}</p>}
+    </Modal>
   );
 }
 
@@ -225,8 +271,10 @@ function IngestModal({ open, onClose, onDone }: { open: boolean; onClose: () => 
         <Field label="Name" required={mode !== "upload"}><input className={inputCls} value={f.name} onChange={(e) => set("name", e.target.value)} placeholder={mode === "connector" ? "Amazon S3" : "transactions_raw"} /></Field>
         {mode === "register" && <Field label="URI" required hint="Folder, glob or bucket prefix: rows come from file footers, nothing is copied."><input className={inputCls} value={f.uri} onChange={(e) => set("uri", e.target.value)} placeholder="s3://company-data/events/" /></Field>}
         {mode === "upload" && <Field label="File" required hint="CSV, Parquet, JSON or Excel"><input type="file" className={inputCls} onChange={(e) => setFile(e.target.files?.[0] || null)} /></Field>}
-        {mode === "connector" && <Field label="Kind"><select className={inputCls} value={f.kind} onChange={(e) => set("kind", e.target.value)}>
-          {["s3", "gcs", "azure_blob", "local", "postgresql", "mysql", "snowflake", "redshift", "databricks", "bigquery", "kafka", "rest"].map((x) => <option key={x}>{x}</option>)}</select></Field>}
+        {mode === "connector" && <Field label="Kind"><select className={inputCls} value={f.kind} onChange={(e) => { const k = e.target.value; set("kind", k);
+          if (BUSINESS[k] && (f.config.trim() === "{}" || Object.values(BUSINESS).some((b) => b.config === f.config))) set("config", BUSINESS[k].config); }}>
+          <optgroup label="Indian business apps">{Object.entries(BUSINESS).map(([k, b]) => <option key={k} value={k}>{b.label}</option>)}</optgroup>
+          <optgroup label="Storage, databases, streams">{["s3", "gcs", "azure_blob", "local", "postgresql", "mysql", "snowflake", "redshift", "databricks", "bigquery", "kafka", "rest"].map((x) => <option key={x}>{x}</option>)}</optgroup></select></Field>}
         {mode !== "connector" && <>
           <Field label="Zone"><select className={inputCls} value={f.zone} onChange={(e) => set("zone", e.target.value)}><option value="bronze">Bronze (raw)</option><option value="silver">Silver (cleansed)</option><option value="gold">Gold (curated)</option></select></Field>
           <Field label="Environment"><select className={inputCls} value={f.environment} onChange={(e) => set("environment", e.target.value)}><option>production</option><option>staging</option><option>dev</option></select></Field>

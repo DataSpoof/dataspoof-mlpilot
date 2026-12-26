@@ -10,4 +10,5 @@ app.kubernetes.io/name: mlpilot-hub
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 {{- define "hub.serviceAccount" -}}{{ default (include "hub.fullname" .) .Values.serviceAccount.name }}{{- end -}}
+{{- define "hub.appSecret" -}}{{ default (printf "%s-app" (include "hub.fullname" .)) .Values.secrets.existingSecret }}{{- end -}}
 {{- define "hub.dbSecret" -}}{{ default (printf "%s-db" (include "hub.fullname" .)) .Values.database.existingSecret }}{{- end -}}

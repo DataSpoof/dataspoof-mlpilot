@@ -350,6 +350,8 @@ def add_deployment_routes(app, d):
     def deploy_model(ws_name: str, body: DeployIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "approver" if body.environment == "production" else "data_scientist")
+        from ..permissions import check as check_permission
+        check_permission(session, user, ws, "models.deploy_production" if body.environment == "production" else "models.deploy")
         if body.environment == "production":
             from ..sessions import require_mfa
             require_mfa(user, "Deploying to production")
@@ -370,6 +372,9 @@ def add_deployment_routes(app, d):
                                              + secs.get("policy", 0), 2)}
         current = next((x for x in current_set(session, ws.id) if dep_name(x) == body.name and x.status in LIVE), None)
         status = {"direct": "active", "canary": "canary", "shadow": "shadow", "blue_green": "standby"}[body.strategy]
+        if current is None and status in LIVE:
+            from ..licensing import enforce as enforce_license
+            enforce_license(session, "models")             # a new live model, beyond the plan? (only when enforced)
         traffic = {"direct": 100, "shadow": 0, "blue_green": 0}.get(body.strategy, body.traffic_pct)
         if status == "active" and current:
             current.status, current.updated_at = "retired", utcnow()

@@ -37,6 +37,7 @@ from sqlalchemy import func, select
 from .db import (QUOTA_KEYS, ROLES, STAGES, ApiToken, AuditEntry, Membership, ModelVersion, MonitorResult,
                  Organization, PromotionRequest, Run, Usage, User, Workspace, init_db, utcnow)
 from . import sessions as web_sessions
+from . import cluster, migrations
 from .security import (MAX_TOKEN_DAYS, TOKEN_LIMITS, AuthError, OIDCVerifier, audit, create_token,
                        enforce_token_limits, require_role, role_in, token_limits, user_from_api_token, user_from_claims,
                        verify_audit_chain)
@@ -69,7 +70,7 @@ class OrgUserIn(BaseModel):
 
 class MemberIn(BaseModel):
     user: str                      # email, subject or user id
-    role: str = Field(pattern="^(viewer|data_scientist|approver|admin)$")
+    role: str = Field(pattern=r"^[a-z][a-z0-9_\-]{1,39}$")   # a built-in role or a custom role's name
 
 
 class SessionIn(BaseModel):
@@ -177,10 +178,26 @@ def _preload_torch() -> None:
         pass
 
 
+#: Controls a production Hub refuses to start without (AC_HUB_PROFILE=production).
+PRODUCTION_REQUIRED = ("database", "encryption_at_rest", "https", "second_factor", "audit_copy", "model_loading")
+
+
+def apply_profile() -> bool:
+    """``AC_HUB_PROFILE=production`` turns the protective settings on unless they are set explicitly:
+    second factor required, HTTPS from everywhere, notebooks only in an OS sandbox. True in production."""
+    if os.environ.get("AC_HUB_PROFILE", "").strip().lower() not in ("production", "prod"):
+        return False
+    os.environ.setdefault("AC_HUB_REQUIRE_MFA", "1")
+    os.environ.setdefault("AC_HUB_REQUIRE_HTTPS", "1")
+    os.environ.setdefault("AC_HUB_KERNEL_ISOLATION", "required")
+    return True
+
+
 def create_app(*, database_url: str | None = None, artifact_root: str | None = None, oidc=None,
                group_roles: dict | None = None, max_artifact_mb: int | None = None, opa=None) -> FastAPI:
     """``opa``: an :class:`~mlpilot.hub.policy.OPAPolicy` (default: from ``AC_HUB_OPA_URL``)."""
     from ..secretstore import resolve as resolve_secret   # any setting may be a vault:// / aws-sm:// reference
+    production = apply_profile()
     database_url = resolve_secret(database_url or os.environ.get("AC_HUB_DATABASE_URL", "sqlite:///./hub.db"))
     artifact_root = resolve_secret(artifact_root or os.environ.get("AC_HUB_ARTIFACTS", "./hub-artifacts"))
     if group_roles is None and os.environ.get("AC_HUB_GROUP_ROLES"):
@@ -237,9 +254,15 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
         return [{"control": k, "ok": bool(ok), "detail": good if ok else fix} for k, ok, good, fix in checks]
 
     import logging as _logging
-    for c in security_posture():
+    _posture = security_posture()
+    for c in _posture:
         if not c["ok"]:
             _logging.getLogger("mlpilot.hub").warning("Security: %s: %s", c["control"], c["detail"])
+    if production:
+        missing = [c for c in _posture if c["control"] in PRODUCTION_REQUIRED and not c["ok"]]
+        if missing:
+            raise RuntimeError("AC_HUB_PROFILE=production: the Hub won't start without these controls:\n"
+                               + "\n".join(f"  - {c['control']}: {c['detail']}" for c in missing))
 
     @app.exception_handler(AuthError)
     async def _auth_error(_req, exc: AuthError):
@@ -276,7 +299,7 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
             side.commit()
 
     from .protection import install as install_protection
-    install_protection(app, on_lockout=_on_lockout)        # HTTPS, rate limits, lockout (wrapped by the headers below)
+    install_protection(app, on_lockout=_on_lockout, Session=Session)        # HTTPS, rate limits, lockout (wrapped by the headers below)
 
     @app.middleware("http")
     async def _security_headers(request: Request, call_next):
@@ -342,6 +365,8 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
                     limits["mfa"] = True
             else:
                 raise AuthError(401, "Invalid token")
+        if user.active is False:
+            raise AuthError(401, "This account has been deactivated")
         web_sessions.note_header_code(session, request, user)
         request.state.actor = user.email or user.subject
         enforce_token_limits(request, token_limits())
@@ -435,6 +460,34 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
     def health(session=Depends(db, scope="function")):
         session.execute(select(1))
         return {"status": "ok", "database": "ok"}
+
+    @app.get("/livez", include_in_schema=False)
+    def livez():
+        """The process is up (a load balancer or Kubernetes liveness probe)."""
+        return {"status": "ok", "server": cluster.SERVER_ID}
+
+    @app.get("/readyz", include_in_schema=False)
+    def readyz():
+        """Ready for traffic: database reachable and up to date, artifact store writable. 503 otherwise."""
+        checks: dict[str, str] = {}
+        try:
+            with Session() as s:
+                s.execute(select(1))
+                pend = migrations.pending(s.get_bind())
+            checks["database"] = "ok" if not pend else f"needs upgrade: run mlpilot hub migrate ({len(pend)} pending)"
+        except Exception as exc:  # noqa: BLE001
+            checks["database"] = f"unreachable: {type(exc).__name__}"
+        try:
+            probe = Path(store.root) / ".readyz"
+            probe.parent.mkdir(parents=True, exist_ok=True)
+            probe.write_bytes(b"ok")
+            probe.unlink()
+            checks["artifacts"] = "ok"
+        except Exception as exc:  # noqa: BLE001
+            checks["artifacts"] = f"not writable: {type(exc).__name__}"
+        ok = all(v == "ok" for v in checks.values())
+        return JSONResponse({"status": "ok" if ok else "not ready", "server": cluster.SERVER_ID, "checks": checks},
+                            status_code=200 if ok else 503)
 
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     def ui_page():
@@ -727,10 +780,17 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
                    session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "admin")
+        from .permissions import check as check_permission
+        from .permissions import valid_role
+        check_permission(session, user, ws, "members.manage")
+        if not valid_role(session, body.role):
+            raise AuthError(422, f"Unknown role '{body.role}': use viewer, data_scientist, approver, admin or a custom role")
         web_sessions.require_mfa(user, "Changing workspace members")
         target = session.scalar(select(User).where((User.id == body.user) | (User.subject == body.user)
                                                    | (User.email == body.user)))
         if target is None:                      # pre-provision by email; matched on first SSO login
+            from .licensing import enforce as enforce_license
+            enforce_license(session, "users")
             target = User(subject=f"pending:{body.user}", email=body.user, name=body.user, org_id=ws.org_id)
             session.add(target)
             session.flush()
@@ -992,6 +1052,8 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
         if approve and req.requested_by == user.id:
             raise AuthError(403, "Four-eyes rule: someone other than the requester must approve")
         if approve:
+            from .permissions import check as check_permission
+            check_permission(session, user, ws, "models.approve")
             web_sessions.require_mfa(user, "Approving a production promotion")
         if approve:
             failures = check_gates(ws, mv, session=session, to_stage=req.to_stage, user=user)   # policy may have changed
@@ -1087,6 +1149,8 @@ def create_app(*, database_url: str | None = None, artifact_root: str | None = N
     add_platform_routes(app, deps)
     from .console_api import add_console_routes, add_console_ui
     add_console_routes(app, deps)
+    from .enterprise_api import add_enterprise_routes
+    add_enterprise_routes(app, deps)
     add_console_ui(app)                      # last: its client-side-routing fallback catches unmatched paths
     return app
 

@@ -9,10 +9,14 @@ import { useWorkspace } from "../lib/workspace";
 import { ago, bytes, compact, dateTime, metric, num, title as tt } from "../lib/format";
 import { Badge, Button, Card, DataTable, Empty, ErrorBox, KpiCard, KpiRow, Loading, PageHeader, Progress, StatusBadge, Tabs, cx } from "../components/ui";
 import DatasetJourney from "./DatasetJourney";
+import { download } from "../lib/bi";
+import { useT } from "../lib/i18n";
 import { Field, inputCls, Modal, Toast } from "../components/controls";
 import { SecondFactorSetup, SecurityPosture } from "../components/security";
+import { DirectoryCard, LicenseCard, PowerBICard, RolesCard } from "../components/enterprise";
 
 export function Home() {
+  const t = useT();
   const { workspace, me } = useWorkspace();
   const ov = useHub<any>("/api/workspaces/{ws}/overview");
   const dep = useConsole<any>("deployments", { page_size: 5 });
@@ -39,7 +43,7 @@ export function Home() {
           <div className="min-w-0">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-2.5 py-0.5 text-[12px] font-medium text-indigo-100 backdrop-blur">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />Workspace · {workspace}</span>
-            <h1 className="mt-3 text-[30px] font-bold leading-tight tracking-[-0.03em] sm:text-[34px]">{greet}, {name.split(" ")[0]}</h1>
+            <h1 className="mt-3 text-[30px] font-bold leading-tight tracking-[-0.03em] sm:text-[34px]">{t(greet)}, {name.split(" ")[0]}</h1>
             <p className="mt-1.5 max-w-xl text-[14.5px] text-indigo-100/85">Your data science platform at a glance: what's training, what's live and what needs you.</p>
           </div>
           <Link to="/start" className="press inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-[14px] font-semibold text-brand-700 shadow-[0_10px_30px_-10px_rgba(0,0,0,.5)] hover:bg-indigo-50">
@@ -49,7 +53,7 @@ export function Home() {
           {quick.map(([label, sub, to, Icon]) => (
             <Link key={to} to={to} className="group flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.07] px-3.5 py-3 backdrop-blur transition-colors hover:border-white/25 hover:bg-white/[0.12]">
               <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white/15 text-white"><Icon className="h-[18px] w-[18px]" /></span>
-              <span className="min-w-0 flex-1"><span className="block truncate text-[14px] font-semibold">{label}</span><span className="block truncate text-[12.5px] text-indigo-100/70">{sub}</span></span>
+              <span className="min-w-0 flex-1"><span className="block truncate text-[14px] font-semibold">{t(label)}</span><span className="block truncate text-[12.5px] text-indigo-100/70">{t(sub)}</span></span>
               <ArrowRight className="h-4 w-4 shrink-0 text-white/50 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-white" />
             </Link>
           ))}
@@ -156,7 +160,9 @@ export function Datasets() {
             { key: "q", header: "Quality", render: (r: any) => r.quality_score == null ? "–" : <Badge tone={r.quality_score >= 95 ? "green" : r.quality_score >= 90 ? "amber" : "red"}>{r.quality_score}</Badge> },
             { key: "zone", header: "Zone", render: (r: any) => r.zone ? tt(r.zone) : "–" }, { key: "c", header: "Updated", render: (r: any) => ago(r.created_at) }]} />}
         </Card>
-        <Card title={d ? `${d.name} v${d.version}` : "Dataset"} action={d ? <Button icon={Workflow} onClick={() => setSel(d.id, "journey")}>View journey</Button> : undefined}>
+        <Card title={d ? `${d.name} v${d.version}` : "Dataset"} action={d ? <div className="flex gap-2">
+          <Button icon={Table2} title="Download as an Excel workbook" onClick={() => download(`/api/datasets/${d.id}/export?format=xlsx`, `${d.name}-v${d.version}.xlsx`).catch((e) => alert(e.message))}>Excel</Button>
+          <Button icon={Workflow} onClick={() => setSel(d.id, "journey")}>View journey</Button></div> : undefined}>
           {!sel ? <Empty>Select a dataset.</Empty> : !d ? <Loading /> : (
             <div className="space-y-4 text-[13px]">
               <div className="grid grid-cols-3 gap-2">{[["Rows", num(d.rows)], ["Columns", num(d.columns)], ["Size", bytes(d.size_bytes)]].map(([l, v]) => <div key={l} className="rounded-lg border border-line p-2"><div className="text-ink-700">{l}</div><div className="text-[17px] font-bold">{v}</div></div>)}</div>
@@ -263,6 +269,10 @@ export function Settings() {
         </Card>
         <SecondFactorSetup enrolled={!!me?.mfa_enrolled} />
         <SecurityPosture />
+        <PowerBICard workspace={workspace} />
+        {me?.is_admin && <LicenseCard />}
+        {me?.is_admin && <RolesCard />}
+        {me?.is_admin && <DirectoryCard />}
         <Card title="Platform" className="xl:col-span-2">
           {plat.data && <div className="grid gap-4 md:grid-cols-3 text-[13px]"><div>MLPilot <b>{plat.data.version || "source tree"}</b><br />AutoPilot: {plat.data.autopilot_mode}</div>
             <div><div className="mb-1 font-semibold">Engines</div>{plat.data.engines.map((e: any) => <div key={e.name}>{e.name} {e.available ? "✓" : "– not installed"}</div>)}</div>

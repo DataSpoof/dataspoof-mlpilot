@@ -1,9 +1,34 @@
 image:
   repository: ghcr.io/dataspoof/mlpilot-hub
-  tag: "2.0.0"
+  tag: "2.5.0"
   pullPolicy: IfNotPresent
-replicas: 2
+replicas: 2                   # more than one: the Hub shares lockouts through the database and elects one scheduler
 workers: 2
+
+# production: refuse to start unless the database, encryption at rest, HTTPS, a second factor, the audit copy and
+# safe model loading are all in place (docs/enterprise/production.md). "default" for evaluation installs.
+profile: production
+
+# Secrets you manage (recommended) or let the chart create. Keys: ENCRYPTION_KEY (`mlpilot hub new-key`),
+# LICENSE (the licence text, optional), AUDIT_COPY_URL (optional: where the Hub copies the audit log, AC_HUB_AUDIT_SINK).
+secrets:
+  existingSecret: ""
+  encryptionKey: ""
+  license: ""
+  auditCopyUrl: ""
+
+# Schema upgrades run once per `helm upgrade`, in a Job before the new pods start (the pods don't migrate).
+migrations:
+  job: true
+
+# Grow from `replicas` to `autoscaling.maxReplicas` on CPU.
+autoscaling:
+  enabled: false
+  maxReplicas: 6
+  targetCPU: 70
+
+# Notebook kernels live on the server that started them: the ingress pins a browser to one server.
+stickySessions: true
 
 # Database: a PostgreSQL URL in a Secret you manage (recommended), or let the chart create one.
 database:

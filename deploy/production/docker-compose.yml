@@ -1,0 +1,90 @@
+# MLPilot Hub for production on one server (or a VM): Postgres, the Hub with the production profile, Caddy for
+# HTTPS, and a nightly backup. Use deploy/install/install.sh, which writes the .env this file reads, or:
+#   cp .env.example .env   (fill it in)   &&   docker compose up -d
+# The Hub refuses to start in production without encryption at rest, HTTPS, a second factor, an audit copy
+# and safe model loading (docs/enterprise/production.md). For several servers use the Helm chart.
+name: mlpilot
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: hub
+      POSTGRES_USER: hub
+      POSTGRES_PASSWORD: ${HUB_DB_PASSWORD:?run install.sh or set HUB_DB_PASSWORD in .env}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hub -d hub"]
+      interval: 5s
+      retries: 30
+    networks: [backend]
+
+  hub:
+    image: ${HUB_IMAGE:-ghcr.io/dataspoof/mlpilot-hub:2.5.0}
+    restart: unless-stopped
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      AC_HUB_PROFILE: production
+      AC_HUB_DATABASE_URL: postgresql+psycopg://hub:${HUB_DB_PASSWORD}@postgres:5432/hub
+      AC_HUB_ARTIFACTS: /data/artifacts
+      AC_HUB_ENCRYPTION_KEY: ${HUB_ENCRYPTION_KEY:?run install.sh or set HUB_ENCRYPTION_KEY in .env}
+      AC_HUB_AUDIT_SINK: file:///audit/audit.jsonl${HUB_AUDIT_SINK_EXTRA:-}
+      AC_HUB_PUBLIC_URL: https://${MLPILOT_DOMAIN:?set MLPILOT_DOMAIN in .env}
+      AC_HUB_FORWARDED_ALLOW_IPS: "*"          # only Caddy can reach the Hub: it isn't published on the network
+      AC_HUB_LICENSE: ${HUB_LICENSE:-}
+      AC_HUB_SMTP_URL: ${HUB_SMTP_URL:-}
+      AC_HUB_MAIL_FROM: ${HUB_MAIL_FROM:-}
+      AC_HUB_WHATSAPP_TOKEN: ${HUB_WHATSAPP_TOKEN:-}
+      AC_HUB_WHATSAPP_PHONE_ID: ${HUB_WHATSAPP_PHONE_ID:-}
+      AC_HUB_WHATSAPP_TEMPLATE: ${HUB_WHATSAPP_TEMPLATE:-}
+      AC_OIDC_ISSUER: ${OIDC_ISSUER:-}
+      AC_OIDC_AUDIENCE: ${OIDC_AUDIENCE:-}
+    volumes: [artifacts:/data, audit:/audit]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/readyz').status == 200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 40s
+      retries: 4
+    networks: [backend, edge]
+
+  caddy:
+    image: ${CADDY_IMAGE:-caddy:2-alpine}
+    restart: unless-stopped
+    depends_on: [hub]
+    environment:
+      MLPILOT_DOMAIN: ${MLPILOT_DOMAIN}
+      # "internal" on a LAN without a public name (Caddy's own CA: install its root on the users' machines),
+      # or an email address for Let's Encrypt certificates on a public domain.
+      TLS_MODE: ${TLS_MODE:-internal}
+    ports: ["443:443", "80:80"]
+    volumes: [./Caddyfile:/etc/caddy/Caddyfile:ro, caddydata:/data, caddyconfig:/config]
+    networks: [edge]
+
+  backup:
+    image: ${HUB_IMAGE:-ghcr.io/dataspoof/mlpilot-hub:2.5.0}
+    restart: unless-stopped
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      AC_HUB_DATABASE_URL: postgresql+psycopg://hub:${HUB_DB_PASSWORD}@postgres:5432/hub
+      AC_HUB_ARTIFACTS: /data/artifacts
+      BACKUP_HOUR: ${BACKUP_HOUR:-1}
+      BACKUP_KEEP: ${BACKUP_KEEP:-14}
+    # one checksummed backup a day (database + artifacts), the last BACKUP_KEEP kept: RPO 24 hours. Copy
+    # ./backups off this server (another disk, object storage) - a backup on the same disk is not a backup.
+    entrypoint: ["sh", "-c", "while true; do now=$$(date +%H); if [ \"$$now\" = \"$$(printf %02d $$BACKUP_HOUR)\" ]; then mlpilot hub backup --out /backups && ls -1dt /backups/backup-* | tail -n +$$((BACKUP_KEEP+1)) | xargs -r rm -rf; sleep 3700; else sleep 600; fi; done"]
+    volumes: [artifacts:/data:ro, ./backups:/backups]
+    networks: [backend]
+
+networks:
+  backend: {internal: true}
+  edge: {}
+
+volumes:
+  pgdata: {}
+  artifacts: {}
+  audit: {}
+  caddydata: {}
+  caddyconfig: {}

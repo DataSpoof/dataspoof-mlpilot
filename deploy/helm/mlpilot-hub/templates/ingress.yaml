@@ -4,9 +4,15 @@ kind: Ingress
 metadata:
   name: {{ include "hub.fullname" . }}
   labels: {{- include "hub.labels" . | nindent 4 }}
-  {{- with .Values.ingress.annotations }}
-  annotations: {{- toYaml . | nindent 4 }}
-  {{- end }}
+  annotations:
+    {{- if .Values.stickySessions }}
+    nginx.ingress.kubernetes.io/affinity: cookie
+    nginx.ingress.kubernetes.io/session-cookie-name: mlpilot_route
+    nginx.ingress.kubernetes.io/session-cookie-secure: "true"
+    {{- end }}
+    {{- with .Values.ingress.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
 spec:
   {{- if .Values.ingress.className }}
   ingressClassName: {{ .Values.ingress.className }}

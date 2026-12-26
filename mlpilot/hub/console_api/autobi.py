@@ -28,7 +28,7 @@ from collections import OrderedDict
 
 from fastapi import Depends, Query
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 
 from ..db import (ROLES, Alert, BIDashboard, BIFolder, BIModel, BIReport, Dataset, DriftReportRow, ModelVersion, User, Workspace,
@@ -180,12 +180,33 @@ class ReportIn(BaseModel):
     cron: str | None = Field(default=None, max_length=100)
     recipients: list[str] = Field(default_factory=list, max_length=50)
 
+    @field_validator("recipients")
+    @classmethod
+    def _recipients(cls, v):
+        return _check_recipients(v)
+
 
 class ReportPatch(BaseModel):
     name: str | None = Field(default=None, max_length=200)
     cron: str | None = Field(default=None, max_length=100)
     enabled: bool | None = None
     recipients: list[str] | None = Field(default=None, max_length=50)
+
+    @field_validator("recipients")
+    @classmethod
+    def _recipients(cls, v):
+        return _check_recipients(v)
+
+
+def _check_recipients(v):
+    """Email addresses or WhatsApp numbers written whatsapp:+919876543210."""
+    if v is None:
+        return v
+    from ..delivery import classify
+    bad = [r for r in v if classify(r) is None]
+    if bad:
+        raise ValueError(f"not an email address or whatsapp:+<country code><number>: {', '.join(bad[:3])}")
+    return [r.strip() for r in v]
 
 
 def add_autobi_routes(app, d):
@@ -857,7 +878,7 @@ def add_autobi_routes(app, d):
                 "dataset": {"id": ds.id, "name": ds.name, "version": ds.version} if ds else None, "dashboard_id": r.dashboard_id,
                 "generated_by": "AI" if r.source == "ai" else ("You" if r.created_by == user.id else (person(session, r.created_by) or {}).get("name")),
                 "created_by": person(session, r.created_by), "cron": r.cron, "schedule": schedule_label(r.cron) or "Manual",
-                "enabled": r.enabled, "recipients": r.recipients or [], "status": r.status, "error": r.error, "runs": r.runs,
+                "enabled": r.enabled, "recipients": r.recipients or [], "deliveries": r.deliveries or [], "status": r.status, "error": r.error, "runs": r.runs,
                 "last_run_at": iso(r.last_run_at), "next_run_at": iso(nxt), "created_at": iso(r.created_at),
                 "sections": len(c.get("sections", [])), "insights": len(c.get("insights", [])),
                 "summary_source": (c.get("summary") or {}).get("source")}
@@ -888,6 +909,16 @@ def add_autobi_routes(app, d):
         audit(session, actor, "autobi.report.generated", workspace=ws.name, target=r.name,
               details={"id": r.id, "status": r.status, "source": r.source, "template": r.template,
                        "summary": ((r.content or {}).get("summary") or {}).get("source")})
+        if actor == "scheduler" and r.status == "ready" and r.recipients:
+            deliver_report(session, r, ws, actor)
+
+    def deliver_report(session, r: BIReport, ws, actor: str) -> list[dict]:
+        from ..delivery import deliver
+        results = deliver(r.content or {}, list(r.recipients or []), report_id=r.id)
+        r.deliveries = results
+        audit(session, actor, "autobi.report.delivered", workspace=ws.name, target=r.name,
+              details={"id": r.id, "sent": sum(x["ok"] for x in results), "failed": [x["to"] for x in results if not x["ok"]]})
+        return results
 
     @app.get("/api/workspaces/{ws_name}/autobi/reports")
     def bi_reports(ws_name: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
@@ -905,6 +936,8 @@ def add_autobi_routes(app, d):
     def bi_report_new(ws_name: str, body: ReportIn, user: User = Depends(current_user), session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
+        from ..permissions import check as check_permission
+        check_permission(session, user, ws, "reports.manage")
         dataset_id = body.dataset_id
         if body.dashboard_id:
             dash, _, _ = get_dash(session, body.dashboard_id, user)
@@ -964,6 +997,22 @@ def add_autobi_routes(app, d):
         session.commit()
         return report_row(session, r, user)
 
+    @app.post("/api/autobi/reports/{rid}/deliver")
+    def bi_report_deliver(rid: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
+        """Send the report to its recipients now (email with the PDF, WhatsApp summary)."""
+        r, ws = get_report(session, rid, user, "data_scientist")
+        from ..permissions import check as check_permission
+        check_permission(session, user, ws, "reports.manage")
+        if not r.recipients:
+            raise AuthError(422, "Add recipients first (email addresses or whatsapp:+91...)")
+        if not r.content:
+            run_report(session, r, who(user))
+            if r.status != "ready":
+                raise AuthError(409, f"The report couldn't be generated: {r.error}")
+        results = deliver_report(session, r, ws, who(user))
+        session.commit()
+        return {"deliveries": results}
+
     @app.delete("/api/autobi/reports/{rid}")
     def bi_report_delete(rid: str, user: User = Depends(current_user), session=Depends(db, scope="function")):
         r, ws = get_report(session, rid, user, "data_scientist")
@@ -978,6 +1027,9 @@ def add_autobi_routes(app, d):
     def bi_report_export(rid: str, format: str = Query(default="html", pattern="^(html|xlsx|pdf|json)$"),
                          user: User = Depends(current_user), session=Depends(db, scope="function")):
         r, ws = get_report(session, rid, user)
+        from ..permissions import denied
+        if denied(session, user, ws, "data.export"):        # summaries: everyone, unless a custom role takes it away
+            raise AuthError(403, "Your role doesn't allow exporting (data.export)")
         if not r.content:
             raise AuthError(409, "This report hasn't been generated" + (f": {r.error}" if r.error else ""))
         try:

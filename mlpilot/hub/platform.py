@@ -124,7 +124,16 @@ def _read_upload(name: str, blob: bytes) -> pl.DataFrame:
             return pl.read_ndjson(buf)
         except Exception:
             return pl.read_json(io.BytesIO(blob))
-    if low.endswith((".xlsx", ".xls")):
+    if low.endswith((".xlsx", ".xlsm")):
+        try:                                  # Indian exports: title rows, merged headers, totals, lakh/crore, Dr/Cr
+            from ..ingestion.india import read_indian_excel
+            df = read_indian_excel(blob)
+            if df.height and df.width:
+                return _numbers_with_gaps(df)
+        except Exception:  # noqa: BLE001 - fall back to the plain reader
+            pass
+        return _numbers_with_gaps(pl.read_excel(io.BytesIO(blob)))
+    if low.endswith(".xls"):
         return _numbers_with_gaps(pl.read_excel(buf))
     if low.endswith(".tsv"):
         return _numbers_with_gaps(pl.read_csv(buf, separator="\t", infer_schema_length=10_000, try_parse_dates=True))
@@ -444,6 +453,8 @@ def add_platform_routes(app, deps: SimpleNamespace):
         import re
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
+        from .permissions import check as check_permission
+        check_permission(session, user, ws, "data.upload")
         blob = file.file.read(max_bytes + 1)
         if len(blob) > max_bytes:
             raise HTTPException(413, f"File larger than {max_bytes // (1024 * 1024)} MB")
@@ -492,8 +503,12 @@ def add_platform_routes(app, deps: SimpleNamespace):
     def preview_dataset(dataset_id: str, rows: int = 50, user: User = Depends(current_user), session=Depends(db, scope="function")):
         d = dataset_row(session, user, dataset_id, "viewer")
         df = load_frame(d).head(max(1, min(rows, 1000)))
+        from .permissions import has
         from .privacy import for_viewer
-        role = role_in(session, user, session.get(Workspace, d.workspace_id))
+        ws_ = session.get(Workspace, d.workspace_id)
+        role = role_in(session, user, ws_)
+        if role in ("approver", "admin") and not has(session, user, ws_, "data.view_personal"):
+            role = "data_scientist"                # a custom role that may not see personal data unmasked
         df = for_viewer(df, d.personal_data, d.workspace_id, role)
         return {"columns": df.columns, "rows": json.loads(df.write_json()),
                 "masked": sorted(c for c in (d.personal_data or {}) if c in df.columns) if role not in ("approver", "admin") else []}
@@ -1093,6 +1108,8 @@ def add_platform_routes(app, deps: SimpleNamespace):
                       session=Depends(db, scope="function")):
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
+        from .permissions import check as check_permission
+        check_permission(session, user, ws, "models.train")
         check_quota(session, ws.org_id, "max_runs_per_day")
         goal_d = dict(body.goal)
         if body.dataset_id:

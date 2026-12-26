@@ -229,13 +229,21 @@ def add_schedule_routes(app, d):
         return created
 
     d.run_due_schedules = run_due
-    if os.environ.get("AC_HUB_SCHEDULER") == "1":            # the Hub's own ticker (one per Hub process)
+    if os.environ.get("AC_HUB_SCHEDULER") == "1":            # the Hub's own ticker
+        from ..cluster import acquire_lease, prune
+
         def loop():
             while True:
-                for tick in [run_due] + list(getattr(d, "tick_hooks", [])):     # other modules' due work (AutoBI reports ...)
+                # with several Hub servers, only the one holding the "scheduler" lease runs due work
+                if acquire_lease(Session, "scheduler"):
+                    for tick in [run_due] + list(getattr(d, "tick_hooks", [])):     # other modules' due work (AutoBI reports ...)
+                        try:
+                            tick()
+                        except Exception:  # noqa: BLE001 - keep ticking
+                            pass
                     try:
-                        tick()
-                    except Exception:  # noqa: BLE001 - keep ticking
+                        prune(Session)
+                    except Exception:  # noqa: BLE001
                         pass
                 time.sleep(float(os.environ.get("AC_HUB_SCHEDULER_INTERVAL", "30")))
         threading.Thread(target=loop, daemon=True, name="mlpilot-scheduler").start()

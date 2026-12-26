@@ -1,0 +1,18 @@
+# HTTPS in front of the Hub. TLS_MODE is "internal" (Caddy's own certificate authority, for a LAN) or the email
+# address Let's Encrypt should use for a public domain.
+{$MLPILOT_DOMAIN} {
+	tls {$TLS_MODE}
+	encode zstd gzip
+	request_body {
+		max_size 600MB
+	}
+	reverse_proxy hub:8080 {
+		header_up X-Forwarded-Proto https
+		transport http {
+			read_timeout 15m
+		}
+	}
+	header {
+		-Server
+	}
+}

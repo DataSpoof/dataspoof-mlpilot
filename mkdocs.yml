@@ -77,6 +77,32 @@ nav:
   - Workflow: workflow.md
   - Installation: installation.md
   - Pricing & support: pricing.md
+  - Enterprise:
+      - Overview: enterprise/index.md
+      - Production install: enterprise/production.md
+      - High availability: enterprise/high-availability.md
+      - Backup & disaster recovery: enterprise/backup-dr.md
+      - Upgrades & LTS: enterprise/upgrades.md
+      - Licensing & usage: enterprise/licensing.md
+      - Identity & access (SCIM, roles): enterprise/identity.md
+      - Indian data sources: enterprise/indian-data.md
+      - Reports, Power BI & Excel: enterprise/reports-and-bi.md
+      - Solutions: enterprise/solutions.md
+      - Model-risk dossier: enterprise/model-risk.md
+      - Languages: enterprise/languages.md
+      - Enterprise kit:
+          - DPDP Act note: enterprise/kit/dpdp.md
+          - Data processing agreement: enterprise/kit/dpa-template.md
+          - Security questionnaire: enterprise/kit/security-questionnaire.md
+          - VAPT scope: enterprise/kit/vapt-scope.md
+          - ISO 27001 readiness: enterprise/kit/iso27001-readiness.md
+          - Master services agreement: enterprise/kit/msa-template.md
+          - Licence agreement: enterprise/kit/licence-agreement-template.md
+          - SLA: enterprise/kit/sla-template.md
+          - Support process: enterprise/kit/support-process.md
+          - Release notes template: enterprise/kit/release-notes-template.md
+          - Case study template: enterprise/kit/case-study-template.md
+          - Source-code escrow: enterprise/kit/escrow.md
   - User guide:
       - Ingestion & connectors: guide/ingestion.md
       - Data cleaning: guide/cleaning.md

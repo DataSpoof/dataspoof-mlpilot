@@ -7,10 +7,14 @@
 * ``RESTSource``             JSON APIs with auth, pagination, retries and rate limiting
 * ``IncrementalLoader``      only new rows (watermark) or new files, with safe commits
 * ``infer_types``            text -> numbers / dates / booleans, reusable across batches
+* ``read_indian_excel``      Indian spreadsheet exports: title rows, merged headers, totals, lakh/crore, Dr/Cr
+* ``TallySource`` / ``ZohoBooksSource`` / ``SAPB1Source`` / ``BusySource`` / ``GoogleSheetsSource``
 """
 
 from ._util import quote_ident, redact
 from .api import APIError, RESTSource
+from .business_apps import BusySource, ConnectorError, GoogleSheetsSource, SAPB1Source, TallySource, ZohoBooksSource
+from .india import read_indian_excel, tidy_indian
 from .core import IngestResult, ingest, read
 from .files import detect_format, read_file
 from .incremental import Batch, IncrementalLoader
@@ -20,4 +24,5 @@ from .warehouse import BigQuerySource, SnowflakeSource
 
 __all__ = ["read", "ingest", "IngestResult", "read_file", "detect_format", "SQLSource", "is_sql_url",
            "SnowflakeSource", "BigQuerySource", "RESTSource", "APIError", "IncrementalLoader", "Batch",
-           "infer_types", "InferBooleans", "redact", "quote_ident"]
+           "infer_types", "InferBooleans", "redact", "quote_ident", "read_indian_excel", "tidy_indian",
+           "TallySource", "ZohoBooksSource", "SAPB1Source", "BusySource", "GoogleSheetsSource", "ConnectorError"]

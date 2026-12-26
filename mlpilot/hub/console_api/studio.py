@@ -250,6 +250,8 @@ def add_studio_routes(app, d):
         require_enabled()
         ws = workspace(session, ws_name)
         authorize(session, user, ws, "data_scientist")
+        from ..permissions import check as check_permission
+        check_permission(session, user, ws, "notebooks.run")
         nb = None
         if body.key != "console":
             nb, _ = nb_row(session, user, body.key, "data_scientist")
@@ -323,13 +325,22 @@ def add_studio_routes(app, d):
         ds = session.get(Dataset, dataset_id)
         if ds is None:
             raise AuthError(404, "Dataset not found")
-        authorize(session, user, session.get(Workspace, ds.workspace_id), "viewer")
+        ws_ = session.get(Workspace, ds.workspace_id)
+        authorize(session, user, ws_, "viewer")
+        from ..permissions import check as check_permission
+        from ..permissions import has
+        check_permission(session, user, ws_, "data.export")
         if ds.external:
             buf = io.BytesIO()
             frame(ds).write_parquet(buf)
             blob = buf.getvalue()
         else:
             blob = store.get(ds.artifact_uri)
+        if ds.personal_data and not has(session, user, ws_, "data.view_personal"):
+            from ..privacy import mask_frame                       # personal data leaves masked
+            buf = io.BytesIO()
+            mask_frame(pl.read_parquet(io.BytesIO(blob)), ds.personal_data, ds.workspace_id).write_parquet(buf)
+            blob = buf.getvalue()
         audit(session, user.email or user.subject, "dataset.downloaded", workspace=session.get(Workspace, ds.workspace_id).name,
               target=f"{ds.name}:v{ds.version}")
         return Response(blob, media_type="application/vnd.apache.parquet",

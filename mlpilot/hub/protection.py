@@ -11,6 +11,8 @@ Settings (environment variables; each may be a secret reference):
 * ``AC_HUB_PREDICT_RATE_LIMIT``  prediction requests per caller (default ``1200/minute``).
 * ``AC_HUB_LOCKOUT``        ``failures/window_seconds/lock_seconds`` (default ``10/300/900``): after 10 rejected
   credentials from one address within 5 minutes, that address is refused for 15 minutes.
+* ``AC_HUB_REPLICAS``       how many Hub servers share the load (default 1): each enforces its share of the rate
+  limits, and the lockout is kept in the database so every server sees every failure (see ``cluster.py``).
 """
 
 from __future__ import annotations
@@ -101,16 +103,19 @@ def caller_key(request) -> str:
     return "ip:" + (request.client.host if request.client else "unknown")
 
 
-def install(app, *, on_lockout=None):
-    """Add the protections to ``app`` (call before other middleware so they run first)."""
+def install(app, *, on_lockout=None, Session=None):
+    """Add the protections to ``app`` (call before other middleware so they run first). With ``Session`` and
+    more than one replica (``AC_HUB_REPLICAS``), the lockout is shared through the database."""
     from ..deploy.server import RateLimiter
+    from .cluster import SharedLockout, per_server, replicas
     mode = _env("AC_HUB_REQUIRE_HTTPS", "auto").lower()
     if mode not in ("auto", "1", "0", "true", "false", "yes", "no"):
         raise ValueError("AC_HUB_REQUIRE_HTTPS must be auto, 1 or 0")
     hsts = int(_env("AC_HUB_HSTS_SECONDS", "31536000"))
-    api_limit = RateLimiter(_env("AC_HUB_RATE_LIMIT", "600/minute"))
-    predict_limit = RateLimiter(_env("AC_HUB_PREDICT_RATE_LIMIT", "1200/minute"))
-    lockout = Lockout(_env("AC_HUB_LOCKOUT", "10/300/900"))
+    api_limit = RateLimiter(per_server(_env("AC_HUB_RATE_LIMIT", "600/minute")))
+    predict_limit = RateLimiter(per_server(_env("AC_HUB_PREDICT_RATE_LIMIT", "1200/minute")))
+    spec = _env("AC_HUB_LOCKOUT", "10/300/900")
+    lockout = SharedLockout(Session, spec) if Session is not None and replicas() > 1 else Lockout(spec)
     app.state.lockout = lockout
 
     @app.middleware("http")
@@ -118,7 +123,7 @@ def install(app, *, on_lockout=None):
         host = request.client.host if request.client else None
         https = request.url.scheme == "https"
         if not https and mode != "0" and mode not in ("false", "no") and (mode in ("1", "true", "yes") or not is_local(host)):
-            if request.url.path == "/health":
+            if request.url.path in ("/health", "/livez", "/readyz"):
                 pass                                          # load balancers probe over plain HTTP
             else:
                 return JSONResponse({"detail": "This Hub only accepts HTTPS. Use https:// (tokens and data must not "
@@ -129,7 +134,7 @@ def install(app, *, on_lockout=None):
             return JSONResponse({"detail": "Too many rejected credentials from this address; try again later."},
                                 status_code=429, headers={"Retry-After": str(max(1, round(wait)))})
         path = request.url.path
-        if path.startswith(("/api/", "/v1/")):
+        if path.startswith(("/api/", "/v1/", "/odata/", "/scim/")):
             limiter = predict_limit if path.startswith("/v1/predict/") else api_limit
             wait = limiter.check(caller_key(request))
             if wait:

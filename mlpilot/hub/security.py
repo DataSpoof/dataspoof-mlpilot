@@ -16,7 +16,7 @@ from .db import ROLES, ApiToken, AuditEntry, DeploymentKey, Membership, User, Wo
 
 TOKEN_PREFIX = "ach_"
 KEY_PREFIX = "mlp_"                       # deployment keys: one prediction endpoint, nothing else
-SCOPES = ("read", "write", "predict")
+SCOPES = ("read", "write", "predict", "scim")   # "scim": only the directory-sync API (/scim/v2/...)
 DEFAULT_TOKEN_DAYS = 30
 MAX_TOKEN_DAYS = 365
 
@@ -147,6 +147,12 @@ def enforce_token_limits(request, limits: dict):
         return
     scopes = set(limits.get("scopes") or SCOPES)
     path, method = request.url.path, request.method.upper()
+    if path.startswith("/scim/"):
+        if "scim" not in scopes:
+            raise AuthError(403, "The directory-sync API needs a token with the 'scim' scope")
+        return
+    if scopes == {"scim"}:
+        raise AuthError(403, "This token can only call the directory-sync API (/scim/v2/...)")
     reading = method in ("GET", "HEAD", "OPTIONS")
     if path.startswith("/v1/predict/"):
         if not reading and not scopes & {"predict", "write"}:
@@ -214,6 +220,12 @@ def user_from_claims(session, claims: dict, *, group_roles: dict | None = None, 
     are synced on every login, so access follows the identity provider."""
     subject = f"oidc:{claims['sub']}"
     user = session.scalar(select(User).where(User.subject == subject))
+    if user is None and claims.get("email"):
+        # someone added before their first sign-in (by email, or pushed by SCIM): link that account
+        user = session.scalar(select(User).where(User.email == claims["email"],
+                                                 User.subject.like("pending:%") | User.subject.like("scim:%")))
+        if user is not None:
+            user.subject = subject
     if user is None:
         user = User(subject=subject, email=claims.get("email"), name=claims.get("name") or claims.get("email"))
         session.add(user)
@@ -221,11 +233,17 @@ def user_from_claims(session, claims: dict, *, group_roles: dict | None = None, 
     else:
         user.email = claims.get("email") or user.email
         user.name = claims.get("name") or user.name
+    from .db import GroupMapping
+    from .permissions import rank
+    stored = {}
+    for gm in session.scalars(select(GroupMapping)):
+        stored.setdefault(gm.group_name, []).append((gm.workspace, gm.role))
+    pairs = []
     for group in claims.get(group_claim, []) or []:
-        mapping = (group_roles or {}).get(group)
-        if not mapping:
-            continue
-        ws_name, role = mapping
+        if (group_roles or {}).get(group):
+            pairs.append(tuple(group_roles[group]))
+        pairs.extend(stored.get(group, []))
+    for ws_name, role in pairs:
         if ws_name == "*" and role == "admin":
             user.is_admin = True
             continue
@@ -234,8 +252,8 @@ def user_from_claims(session, claims: dict, *, group_roles: dict | None = None, 
             continue
         m = session.scalar(select(Membership).where(Membership.user_id == user.id, Membership.workspace_id == ws.id))
         if m is None:
-            session.add(Membership(user_id=user.id, workspace_id=ws.id, role=role))
-        elif ROLES[role] > ROLES[m.role]:
+            session.add(Membership(user_id=user.id, workspace_id=ws.id, role=role, source="oidc"))
+        elif rank(session, role) > rank(session, m.role):
             m.role = role
     return user
 
@@ -250,7 +268,10 @@ def role_in(session, user: User, workspace: Workspace) -> str | None:
         return "admin"
     m = session.scalar(select(Membership).where(Membership.user_id == user.id,
                                                 Membership.workspace_id == workspace.id))
-    return m.role if m else None
+    if m is None:
+        return None
+    from .permissions import base_of
+    return base_of(session, m.role)            # a custom role ranks as its base role
 
 
 def require_role(session, user: User, workspace: Workspace, minimum: str) -> str:

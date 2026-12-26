@@ -13,7 +13,7 @@ import { BiPage, DatasetPicker, NoData } from "./common";
 type Report = { id: string; name: string; kind: string; source: "ai" | "template" | "dashboard"; template?: string | null; prompt?: string | null;
   dataset: { id: string; name: string; version: number } | null; generated_by: string; cron?: string | null; schedule: string; enabled: boolean;
   status: string; error?: string | null; runs: number; last_run_at?: string | null; next_run_at?: string | null; created_at: string;
-  sections: number; insights: number; recipients: string[] };
+  sections: number; insights: number; recipients: string[]; deliveries?: { to: string; channel: string | null; ok: boolean; at: string; error?: string }[] };
 type Template = { id: string; name: string; description: string };
 const T_ICON: Record<string, any> = { executive: Gauge, sales: BarChart3, customer: Users, product: Package, forecast: LineChart, quality: ShieldCheck, model: Sparkles };
 const EXAMPLES = ["Monthly sales report with top products, regional performance and anomalies", "Customer analysis by segment and channel",
@@ -119,6 +119,7 @@ export default function BiReports() {
 
         <div className="min-w-0 space-y-4">
           <Preview id={sel} onExport={(r, f) => exp(r, f)} />
+          {sel && <Delivery report={list.find((r) => r.id === sel) || null} onDone={(t, tone) => { refresh(); setToast({ text: t, tone }); }} />}
           <Card title="Scheduled Reports" subtitle={`(${scheduled.length})`}>
             {!scheduled.length ? <Empty>Pick a schedule in the builder to run a report automatically.</Empty> : (
               <ul className="divide-y divide-line/70">
@@ -131,7 +132,7 @@ export default function BiReports() {
                 ))}
               </ul>
             )}
-            <p className="mt-2 text-[11.5px] leading-snug text-ink-500">The Hub's scheduler runs due reports every minute and keeps each run's result here; recipients are stored with the report for your delivery integration.</p>
+            <p className="mt-2 text-[11.5px] leading-snug text-ink-500">The Hub's scheduler runs due reports every minute, keeps each run's result here and sends it to the report's recipients.</p>
           </Card>
         </div>
       </div>
@@ -167,6 +168,44 @@ function Preview({ id, onExport }: { id: string | null; onExport: (r: Report, f:
           {(c.insights || []).length > 0 && <div><div className="mb-1.5 text-[13.5px] font-semibold text-ink-900">Report Insights</div><InsightList insights={c.insights as Insight[]} max={5} /></div>}
         </div>
       )}
+    </Card>
+  );
+}
+
+const RECIPIENT = /^([^@\s]+@[^@\s]+\.[^@\s]+|whatsapp:\+?[1-9]\d{7,14})$/;
+
+function Delivery({ report, onDone }: { report: Report | null; onDone: (text: string, tone: "green" | "red") => void }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState<"save" | "send" | null>(null);
+  useEffect(() => { setText((report?.recipients || []).join(", ")); }, [report?.id, (report?.recipients || []).join(",")]);
+  if (!report) return null;
+  const list = text.split(/[,\n;]+/).map((x) => x.trim()).filter(Boolean);
+  const bad = list.filter((x) => !RECIPIENT.test(x));
+  const run = async (kind: "save" | "send") => {
+    setBusy(kind);
+    try {
+      if (kind === "save" || list.join(",") !== (report.recipients || []).join(",")) await api("PATCH", `/api/autobi/reports/${report.id}`, { recipients: list });
+      if (kind === "send") {
+        const r = await api<{ deliveries: { ok: boolean; to: string; error?: string }[] }>("POST", `/api/autobi/reports/${report.id}/deliver`);
+        const failed = r.deliveries.filter((d) => !d.ok);
+        onDone(failed.length ? `Sent ${r.deliveries.length - failed.length} of ${r.deliveries.length}. ${failed[0].to}: ${failed[0].error}` : `Sent to ${r.deliveries.length} recipient${r.deliveries.length === 1 ? "" : "s"}`, failed.length ? "red" : "green");
+      } else onDone("Recipients saved", "green");
+    } catch (e: any) { onDone(e.message, "red"); }
+    setBusy(null);
+  };
+  return (
+    <Card title="Delivery" subtitle="Email with the PDF attached, or a WhatsApp summary">
+      <textarea aria-label="Recipients" className="h-16 w-full rounded-xl border border-line px-3 py-2 text-[13px] outline-none focus:border-brand-400"
+        placeholder="cfo@company.in, whatsapp:+919876543210" value={text} onChange={(e) => setText(e.target.value)} />
+      {bad.length > 0 && <p className="mt-1 text-[12px] text-red-700">Not an email or whatsapp:+&lt;number&gt;: {bad.join(", ")}</p>}
+      <div className="mt-2 flex gap-2">
+        <Button disabled={!!bad.length} loading={busy === "save"} onClick={() => run("save")}>Save</Button>
+        <Button variant="primary" icon={Play} disabled={!!bad.length || !list.length} loading={busy === "send"} onClick={() => run("send")}>Send now</Button>
+      </div>
+      {(report.deliveries || []).length > 0 && <ul className="mt-3 space-y-1 text-[12.5px]">
+        {report.deliveries!.map((d, i) => <li key={i} className="flex items-start gap-2"><Badge tone={d.ok ? "green" : "red"} dot>{d.ok ? "sent" : "failed"}</Badge>
+          <span className="min-w-0"><b>{d.to}</b> · {dateTime(d.at)}{d.error && <span className="block text-ink-500">{d.error}</span>}</span></li>)}</ul>}
+      <p className="mt-2 text-[11.5px] text-ink-500">The Hub admin sets up email (AC_HUB_SMTP_URL) and WhatsApp (AC_HUB_WHATSAPP_TOKEN, an approved template).</p>
     </Card>
   );
 }

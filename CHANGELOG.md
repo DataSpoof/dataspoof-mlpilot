@@ -5,7 +5,44 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
 
 ## [Unreleased]
 
-### Security: the Hub, hardened end to end ([guide](docs/guide/hub-security.md))
+### Enterprise: run MLPilot as a production system ([guide](https://dataspoof.github.io/dataspoof-mlpilot/enterprise/))
+- **Install.**
+  - `deploy/install/install.sh` installs everything with one command: Postgres, the Hub, HTTPS through Caddy, and a nightly backup. It writes new secrets and creates the first admin without printing the token.
+  - `make-offline-bundle.sh` builds a checksummed bundle for servers without internet.
+  - The Helm chart (0.2.0) adds `/livez`, `/readyz` and startup probes, a pre-upgrade migration Job, autoscaling, sticky sessions, and encryption-key and licence secrets.
+- **Production profile.** With `AC_HUB_PROFILE=production`, the second factor, HTTPS and notebook isolation are on by default. The Hub refuses to start without Postgres, encryption at rest, HTTPS, a second factor, an audit copy or safe model loading.
+- **Several Hub servers.**
+  - One scheduler is elected through a database lease, and the sign-in lockout is shared.
+  - Rate limits are split between servers (`AC_HUB_REPLICAS`).
+  - On Postgres, table creation and migrations run under an advisory lock.
+- **Upgrades, backup and restore.**
+  - Versioned schema migrations: `mlpilot hub migrate [--status]`. SQLite is backed up before each one. An older Hub refuses a newer schema.
+  - `mlpilot hub backup` / `restore` check every checksum before restoring anything. RTO and RPO are documented.
+- **Licences.**
+  - Licence keys are signed (Ed25519, checked offline): `mlpilot license keygen | issue | show`.
+  - The Hub meters named users, live models and predictions, and produces a monthly usage report.
+  - Limits are soft by default; `AC_HUB_LICENSE_ENFORCE=1` makes them hard.
+- **Identity.**
+  - SCIM 2.0 provisioning: users removed in the directory are deactivated at once.
+  - Directory groups map to workspace roles.
+  - Custom roles add or remove 11 named permissions, such as `data.export` and `data.view_personal`.
+- **Indian data.**
+  - `read_indian_excel` reads exports as Indian businesses send them: title rows, merged headers, totals, lakh/crore, Dr/Cr and day-first dates. Hub Excel uploads use it.
+  - New connectors: Tally (XML server), Zoho Books, SAP Business One Service Layer, Busy and Google Sheets. Data Lake has a "Pull data" action.
+- **Outputs.**
+  - Reports go by email with the PDF attached, or as a WhatsApp summary (Meta Cloud API), after each scheduled run or with "Send now".
+  - Power BI and Excel can read a live OData v4 feed (`/odata/<workspace>/`).
+  - Datasets export to Excel.
+- **Solutions.** Ten ready-made problems across finance, retail, healthcare and manufacturing, with realistic Indian sample data. "Try it" opens Quick Start ready to go.
+- **Model-risk dossier.** One HTML/PDF/JSON document per model version covering:
+  - purpose, data, methodology and held-out performance;
+  - outcome rates by group (four-fifths screen) and explainability;
+  - approvals, monitoring and limitations;
+  - gaps, and a sign-off block.
+- **Languages.** The Console is available in Hindi, Marathi and Tamil, with a language picker.
+- **Enterprise kit.** A DPDP Act note, security questionnaire, VAPT scope and ISO 27001 readiness. Templates for a DPA, MSA, licence and SLA (to be reviewed by a lawyer). A support process, release-notes and case-study templates, and an escrow note.
+
+### Security: the Hub, hardened end to end ([guide](https://dataspoof.github.io/dataspoof-mlpilot/guide/hub-security/))
 - **Model files can't run code when loaded.**
   - `load_model` and `load_pickle` unpickle through an allowlist of model classes, so a file that would call
     `os.system`, `eval` or a file reader fails with `UnsafePickleError` before anything runs.
@@ -59,7 +96,7 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
   - parser fuzzing;
   - an OWASP ZAP baseline.
 
-  Also new: Dependabot, a pre-commit secret scan, and a [penetration test plan](docs/guide/pentest-plan.md).
+  Also new: Dependabot, a pre-commit secret scan, and a [penetration test plan](https://dataspoof.github.io/dataspoof-mlpilot/guide/pentest-plan/).
 - **Fixed, found by the new fuzz tests.** A malformed `metrics` field or `manifest.json` in a model upload,
   and `Infinity` in a prediction body, gave a 500. They now give a 422 that says what's wrong.
 

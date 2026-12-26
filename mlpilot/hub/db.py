@@ -74,6 +74,10 @@ class User(Base):
     totp_secret: Mapped[str | None] = mapped_column(String(200), nullable=True)   # encrypted when a key is set
     totp_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     totp_last_step: Mapped[int | None] = mapped_column(Integer, nullable=True)     # stops a code being replayed
+    # False: deprovisioned (SCIM "active": false, or an admin): can't sign in, tokens and sessions refused
+    active: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=True)
+    external_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)   # SCIM externalId
+    user_name: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)     # SCIM userName (UPN)
 
 
 class Membership(Base):
@@ -82,7 +86,8 @@ class Membership(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
     workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"))
-    role: Mapped[str] = mapped_column(String(20))
+    role: Mapped[str] = mapped_column(String(40))          # a built-in role (ROLES) or a custom role's name
+    source: Mapped[str | None] = mapped_column(String(20), nullable=True)   # manual | scim | oidc
     user: Mapped[User] = relationship()
 
 
@@ -708,10 +713,70 @@ class BIReport(Base):
     status: Mapped[str] = mapped_column(String(20), default="ready")      # ready | running | failed
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     content: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    deliveries: Mapped[list | None] = mapped_column(JSON, nullable=True)   # last delivery result per recipient
     runs: Mapped[int] = mapped_column(Integer, default=0)
     last_run_at: Mapped[_dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CustomRole(Base):
+    """A named role built on a built-in one, with permissions taken away or added (see ``permissions.py``)."""
+    __tablename__ = "custom_roles"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    name: Mapped[str] = mapped_column(String(40), unique=True)
+    base: Mapped[str] = mapped_column(String(20))                    # viewer | data_scientist | approver | admin
+    allow: Mapped[list] = mapped_column(JSON, default=list)          # permissions added to the base role
+    deny: Mapped[list] = mapped_column(JSON, default=list)           # permissions taken away
+    description: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class DirectoryGroup(Base):
+    """A group pushed by the identity provider over SCIM (Azure AD / Entra ID, Okta, ...)."""
+    __tablename__ = "directory_groups"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    display_name: Mapped[str] = mapped_column(String(255), unique=True)
+    external_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    members: Mapped[list] = mapped_column(JSON, default=list)        # user ids
+    created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class GroupMapping(Base):
+    """Members of a directory group (SCIM group or OIDC ``groups`` claim) get ``role`` in ``workspace``
+    (``*`` with ``admin``: platform admin)."""
+    __tablename__ = "group_mappings"
+    __table_args__ = (UniqueConstraint("group_name", "workspace"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    group_name: Mapped[str] = mapped_column(String(255), index=True)
+    workspace: Mapped[str] = mapped_column(String(100))
+    role: Mapped[str] = mapped_column(String(40))
+    created_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Lease(Base):
+    """A named lock with an expiry, so one of several Hub servers does a job (the scheduler)."""
+    __tablename__ = "leases"
+    name: Mapped[str] = mapped_column(String(100), primary_key=True)
+    holder: Mapped[str] = mapped_column(String(200))
+    expires_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True))
+
+
+class Counter(Base):
+    """Fixed-window counters shared by every Hub server (rate limits, failed sign-ins)."""
+    __tablename__ = "counters"
+    key: Mapped[str] = mapped_column(String(200), primary_key=True)
+    window: Mapped[int] = mapped_column(Integer, primary_key=True)   # epoch seconds // window length
+    count: Mapped[int] = mapped_column(Integer, default=0)
+    expires_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class HubSetting(Base):
+    """Small key-value settings stored in the database (the installed licence, ...)."""
+    __tablename__ = "hub_settings"
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    value: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[_dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 def make_engine(url: str):
@@ -734,37 +799,37 @@ def make_engine(url: str):
     return engine
 
 
-_ADDED_COLUMNS = {   # columns added after 2.2: created in place on existing databases
-    "workspaces": {"org_id": "VARCHAR(32)", "sample": "BOOLEAN"},
-    "users": {"org_id": "VARCHAR(32)", "totp_secret": "VARCHAR(200)", "totp_enabled": "BOOLEAN", "totp_last_step": "INTEGER"},
-    "model_versions": {"artifact_bytes": "INTEGER", "risk": "VARCHAR(10)", "details": "JSON"},
-    "datasets": {"zone": "VARCHAR(10)", "format": "VARCHAR(20)", "external": "BOOLEAN", "status": "VARCHAR(20)",
-                 "environment": "VARCHAR(20)", "personal_data": "JSON", "purpose": "VARCHAR(300)",
-                 "lawful_basis": "VARCHAR(50)", "retention_days": "INTEGER"},
-    "deployments": {"name": "VARCHAR(100)", "config": "JSON"},
-    "compute_clusters": {"config": "JSON"},
-    "compute_jobs": {"schedule_id": "VARCHAR(32)"},
-    "api_tokens": {"scopes": "JSON", "workspace": "VARCHAR(100)", "mfa": "BOOLEAN"},
-}
+def create_tables(engine) -> None:
+    """Create missing tables. On PostgreSQL under the upgrade lock, so servers starting together on a new
+    database don't race: one creates the tables, the others wait and find them."""
+    if engine.dialect.name == "postgresql":
+        from sqlalchemy import text
+        with engine.begin() as conn:
+            conn.execute(text("SELECT pg_advisory_xact_lock(724109)"))
+            Base.metadata.create_all(conn)
+    else:
+        Base.metadata.create_all(engine)
 
 
-def _migrate(engine):
-    from sqlalchemy import inspect, text
-    insp = inspect(engine)
-    with engine.begin() as conn:
-        for table, cols in _ADDED_COLUMNS.items():
-            if not insp.has_table(table):
-                continue
-            have = {c["name"] for c in insp.get_columns(table)}
-            for col, ddl in cols.items():
-                if col not in have:
-                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}"))
+def init_db(url: str, *, migrate: bool | None = None):
+    """Create tables (idempotent), bring the schema up to date (see ``migrations.py``) and return a
+    session factory.
 
-
-def init_db(url: str):
-    """Create tables (idempotent), add columns introduced since the database was created, and
-    return a session factory."""
+    ``migrate=None`` follows ``AC_HUB_AUTO_MIGRATE`` (default on). With it off, a database that needs
+    upgrading stops the Hub with a message to run ``mlpilot hub migrate`` (the usual choice when several
+    Hub servers share one database)."""
+    import os
+    from . import migrations
     engine = make_engine(url)
-    Base.metadata.create_all(engine)
-    _migrate(engine)
+    if migrate is None:
+        migrate = os.environ.get("AC_HUB_AUTO_MIGRATE", "1") != "0"
+    migrations.check_not_newer(engine)
+    if migrate:
+        create_tables(engine)
+        migrations.upgrade(engine, url=url)
+    else:
+        pending = migrations.pending(engine)
+        if pending:
+            raise RuntimeError(f"The database needs {len(pending)} upgrade(s) ({', '.join(n for _, n in pending)}): "
+                               "run `mlpilot hub migrate` once, then start the Hub servers")
     return sessionmaker(engine, expire_on_commit=False)
