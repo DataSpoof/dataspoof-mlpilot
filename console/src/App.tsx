@@ -70,7 +70,8 @@ function Login({ onDone }: { onDone: () => void }) {
         <Button variant="primary" className="w-full" onClick={submit} loading={busy} disabled={!token.trim()}>Sign in</Button>
         <p className="mt-4 text-[12.5px] leading-relaxed text-ink-500">
           Use an API token (<code>mlpilot hub create-admin</code>, or Settings → tokens). With single sign-on, your identity provider's
-          bearer token works too. The token stays in this browser tab only.
+          bearer token works too. You stay signed in through a secure cookie; the token itself is not kept in the browser.
+          Need help? <a href="mailto:support@dataspoof.in" className="text-brand-600 hover:underline">support@dataspoof.in</a>
         </p>
       </div>
     </div>

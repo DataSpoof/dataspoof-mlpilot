@@ -76,6 +76,7 @@ nav:
   - Home: index.md
   - Workflow: workflow.md
   - Installation: installation.md
+  - Pricing & support: pricing.md
   - User guide:
       - Ingestion & connectors: guide/ingestion.md
       - Data cleaning: guide/cleaning.md

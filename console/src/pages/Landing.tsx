@@ -13,6 +13,8 @@ import { cx } from "../components/ui";
 const DOCS = "https://dataspoof.github.io/dataspoof-mlpilot/";
 const GITHUB = "https://github.com/DataSpoof/dataspoof-mlpilot";
 const CHANGELOG = `${GITHUB}/blob/main/CHANGELOG.md`;
+export const SUPPORT_EMAIL = "support@dataspoof.in";
+const mailto = (subject: string) => `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(subject)}`;
 
 const serif = "font-['Newsreader',Georgia,serif] font-normal tracking-[-0.02em]";
 const mono = "font-['IBM_Plex_Mono',ui-monospace,monospace]";
@@ -165,6 +167,74 @@ function Install() {
   );
 }
 
+// ── pricing ───────────────────────────────────────────────────────────────
+// No prices are shown: each quote follows a conversation about the client's project.
+// The library and Hub stay MIT open source; paid plans buy support, setup and response-time commitments.
+const PLANS: { name: string; price: string; unit: string; blurb: string; items: string[]; cta: string; featured?: boolean }[] = [
+  { name: "Community", price: "Free", unit: "MIT open source", blurb: "The full library, Hub and Console on your own server.",
+    items: ["Cleaning, AutoML, dashboards, deployment and monitoring", "Unlimited users and models", "Community help on GitHub issues"], cta: "" },
+  { name: "Pilot", price: "On request", unit: "one time, 4–6 weeks", blurb: "We deliver one use case on your data, end to end.",
+    items: ["Cleaned dataset, management dashboard and a live model", "Set up on your server by our team", "Pilot fee counts towards your first year if you continue"], cta: "Start a pilot" },
+  { name: "Starter", price: "On request", unit: "yearly plan", blurb: "For a small analytics team getting its first models live.",
+    items: ["Up to 5 users and 3 live models", "Installation and upgrade help", "Email support, next business day"], cta: "Talk to us" },
+  { name: "Business", price: "On request", unit: "yearly plan", blurb: "For companies running models in daily operations.", featured: true,
+    items: ["Up to 25 users and 15 live models", "Single sign-on, two-step sign-in and approvals set up for you", "Priority support, 4 business hours", "Quarterly model health review"], cta: "Talk to us" },
+  { name: "Enterprise", price: "On request", unit: "yearly plan, tailored", blurb: "For banks, NBFCs and large groups with audit needs.",
+    items: ["Unlimited users and models", "Dedicated engineer and named account manager", "Security and compliance pack (DPDP, audit, encryption)", "Response-time commitments in your contract"], cta: "Contact sales" },
+];
+const ADDONS = ["Implementation of new use cases by our engineers", "Training for your team",
+  "Industry solution packs for finance, retail, healthcare and manufacturing", "Discounts for annual and multi-year plans"];
+
+function Pricing() {
+  return (
+    <section id="pricing" className="border-b border-[#ece9e3]">
+      <div className="px-6 pb-10 pt-16 text-center">
+        <Eyebrow>Pricing</Eyebrow>
+        <h2 className={cx(serif, "mx-auto mt-4 max-w-[760px] text-[36px] leading-[1.08] sm:text-[48px]")}>Free to run. Paid when you want us beside you.</h2>
+        <p className="mx-auto mt-5 max-w-[640px] text-[16px] leading-relaxed text-[#5f5c55]">
+          MLPilot is open source. Paid plans add our team: setup on your server, support with response times, and help getting models into daily use.
+          Tell us about your project and we'll send a quote that fits it.</p>
+      </div>
+      <div className="grid gap-px border-t border-[#ece9e3] bg-[#ece9e3] sm:grid-cols-2 lg:grid-cols-5">
+        {PLANS.map((p) => (
+          <div key={p.name} className={cx("relative flex flex-col p-6", p.featured ? "bg-white" : "bg-[#fbfaf7]")}>
+            {p.featured && <div className="absolute inset-x-0 top-0 h-1 bg-brand-600" />}
+            <div className="flex items-center gap-2">
+              <div className="text-[16px] font-semibold">{p.name}</div>
+              {p.featured && <span className={cx(mono, "rounded bg-brand-50 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-brand-700")}>Most chosen</span>}
+            </div>
+            <div className={cx(serif, "mt-4 text-[28px] leading-[1.05]")}>{p.price}</div>
+            <div className={cx(mono, "mt-2 text-[11px] uppercase tracking-wider text-[#8a877f]")}>{p.unit}</div>
+            <p className="mt-4 text-[14px] leading-relaxed text-[#5f5c55]">{p.blurb}</p>
+            <ul className="mt-5 flex-1 space-y-2.5">
+              {p.items.map((i) => <li key={i} className="flex gap-2 text-[14px] leading-snug"><Check className="mt-0.5 h-4 w-4 flex-none text-brand-600" />{i}</li>)}
+            </ul>
+            <div className="mt-6">
+              {p.cta
+                ? <a href={mailto(`MLPilot ${p.name} plan`)} className={cx("inline-flex w-full items-center justify-center gap-1.5 rounded-full px-4 py-2 text-[14px] font-medium transition-colors",
+                    p.featured ? "bg-brand-600 text-white hover:bg-brand-700" : "bg-[#1c1b19] text-white hover:bg-black")}>{p.cta} <ArrowRight className="h-4 w-4" /></a>
+                : <a href={`${DOCS}installation/`} target="_blank" rel="noreferrer" className="inline-flex w-full items-center justify-center gap-1.5 rounded-full bg-[#ecebe7] px-4 py-2 text-[14px] font-medium text-[#1c1b19] transition-colors hover:bg-[#e2e0da]">Get started <ArrowRight className="h-4 w-4" /></a>}
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="grid gap-8 border-t border-[#ece9e3] px-6 py-10 sm:px-10 lg:grid-cols-[1fr_auto] lg:items-center">
+        <div>
+          <div className="text-[15.5px] font-semibold">Add-ons</div>
+          <ul className="mt-3 grid gap-x-10 gap-y-2 text-[14px] text-[#5f5c55] sm:grid-cols-2">{ADDONS.map((a) => <li key={a}>· {a}</li>)}</ul>
+          <p className={cx(mono, "mt-5 text-[11px] uppercase tracking-wider text-[#8a877f]")}>Every quote is based on your project · Confirmed in writing</p>
+        </div>
+        <div className="rounded-2xl border border-[#ece9e3] bg-white p-6">
+          <div className="text-[15px] font-semibold">Get a quote for your project</div>
+          <p className="mt-1 text-[13px] leading-relaxed text-[#5f5c55]">Tell us about your data, the problem and your team. We'll reply with a plan and the cost.</p>
+          <a href={mailto("MLPilot quote request")} className="mt-3 block text-[18px] font-medium text-brand-600 hover:underline">{SUPPORT_EMAIL}</a>
+          <p className="mt-1 text-[13px] text-[#8a877f]">We reply within one business day.</p>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 // ── page ──────────────────────────────────────────────────────────────────
 export default function Landing() {
   const [menu, setMenu] = useState(false);
@@ -174,7 +244,7 @@ export default function Landing() {
     document.title = "MLPilot · The open data science platform";
     return () => { document.body.style.background = prev; document.title = "MLPilot"; };
   }, []);
-  const nav = [["Platform", "#platform"], ["Engines", "#engines"], ["Security", "#security"], ["Changelog", "#changelog"]];
+  const nav = [["Platform", "#platform"], ["Engines", "#engines"], ["Security", "#security"], ["Pricing", "#pricing"], ["Changelog", "#changelog"]];
   return (
     <div className="min-h-screen bg-[#fbfaf7] text-[#1c1b19] antialiased">
       <a href={CHANGELOG} target="_blank" rel="noreferrer" className="block bg-[#1c1b19] px-4 py-2.5 text-center text-[13.5px] text-white">
@@ -287,6 +357,8 @@ export default function Landing() {
       </section>
 
       <main className="mx-auto max-w-[1240px] border-x border-[#ece9e3]">
+        <Pricing />
+
         {/* changelog */}
         <section id="changelog" className="border-b border-[#ece9e3]">
           <div className="px-6 pb-4 pt-16 text-center"><Eyebrow>From the changelog</Eyebrow></div>
@@ -306,7 +378,7 @@ export default function Landing() {
         {/* cta */}
         <section className="px-4 py-20 text-center sm:px-6">
           <h2 className={cx(serif, "mx-auto max-w-[720px] text-[36px] leading-[1.08] sm:text-[52px]")}>Build your model factory on MLPilot</h2>
-          <div className="mt-8 flex flex-wrap items-center justify-center gap-3"><Pill tone="accent" to="/login">Open the console <ArrowRight className="h-4 w-4" /></Pill><Pill tone="gray" href={DOCS}>Read the docs</Pill></div>
+          <div className="mt-8 flex flex-wrap items-center justify-center gap-3"><Pill tone="accent" to="/login">Open the console <ArrowRight className="h-4 w-4" /></Pill><Pill tone="gray" href={mailto("MLPilot enquiry")}>Email {SUPPORT_EMAIL}</Pill></div>
         </section>
       </main>
 
@@ -321,6 +393,7 @@ export default function Landing() {
               <Link to="/login" className="hover:text-brand-600">Console</Link><a href={GITHUB} className="hover:text-brand-600" target="_blank" rel="noreferrer">GitHub</a>
               <a href={DOCS} className="hover:text-brand-600" target="_blank" rel="noreferrer">Documentation</a><a href="https://pypi.org/project/dataspoof-mlpilot/" className="hover:text-brand-600" target="_blank" rel="noreferrer">PyPI</a>
               <a href={CHANGELOG} className="hover:text-brand-600" target="_blank" rel="noreferrer">Changelog</a><a href={`${GITHUB}/issues`} className="hover:text-brand-600" target="_blank" rel="noreferrer">Issues</a>
+              <a href="#pricing" className="hover:text-brand-600">Pricing</a><a href={mailto("MLPilot enquiry")} className="hover:text-brand-600">{SUPPORT_EMAIL}</a>
             </div>
           </div>
           <div className={cx(mono, "flex flex-wrap justify-between gap-3 border-t border-[#ece9e3] py-6 text-[11px] uppercase tracking-wider text-[#8a877f]")}>
